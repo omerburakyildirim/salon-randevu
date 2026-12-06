@@ -1,8 +1,7 @@
 -- =====================================================================
 --  Salon Randevu — GÜVENLİK (RLS) GÜNCELLEMESİ
---  Supabase Dashboard > SQL Editor'da TAMAMINI çalıştırın. Tekrar çalıştırılabilir (idempotent).
---  Bu dosya supabase/schema.sql'in rol yardımcıları + RLS bölümünün birebir kopyasıdır
---  (tek kaynak schema.sql; ikisini birlikte güncelleyin). Veri silmez.
+--  Supabase Dashboard > SQL Editor'da TAMAMINI çalıştırın. Tekrar çalıştırılabilir (idempotent). Veri silmez.
+--  BU DOSYA ÜRETİLİR: kaynak supabase/schema.sql → `npm run db:rls`. Elle düzenlemeyin.
 -- =====================================================================
 
 -- Önkoşul kolonlar (eski kurulumlar için)
@@ -96,21 +95,21 @@ as $$
   )
 $$;
 
-
 -- ---------------------------------------------------------------------
 --  ROW LEVEL SECURITY — sıkılaştırılmış (tekrar çalıştırılabilir)
 --
 --  Yetki tablosu (yalnızca AKTİF ve aynı salona bağlı kullanıcılar; pasif hesap hiçbir şey göremez):
 --    tablo         SELECT        INSERT / UPDATE / DELETE
 --    salons        herkes        UPDATE: admin + patron   (INSERT/DELETE: kimse — yalnızca SQL)
---    profiles      herkes        UPDATE: admin + patron, hiyerarşiyle; yalnızca full_name/display_name
+--    profiles      herkes        UPDATE: herkes KENDİ satırını; admin + patron ayrıca hiyerarşiyle diğerlerini.
+--                                Yalnızca full_name/display_name — role/salon_id/is_active tetikleyiciyle kilitli
 --                                (INSERT/DELETE: kimse — hesaplar sunucuda service role ile)
 --    staff         herkes        admin + patron, hiyerarşiyle (patron admin'e dokunamaz);
 --                                hesaplı personel silinmez, pasif yapılır
 --    services      herkes        admin + patron
 --    customers     herkes        herkes (ortak takvim)
 --    appointments  herkes        herkes (ortak takvim)
---  staff rolü: salons/profiles/staff/services tablolarında YALNIZCA SELECT.
+--  staff rolü: salons/staff/services tablolarında YALNIZCA SELECT; profiles'ta yalnızca kendi görünen adı.
 -- ---------------------------------------------------------------------
 
 alter table public.salons       enable row level security;
@@ -176,6 +175,48 @@ create policy "profiles_update_manager" on public.profiles
     and salon_id = public.current_salon_id()
     and (id = auth.uid() or public.can_manage_profile(id))
   );
+
+-- Her aktif kullanıcı (staff dahil) KENDİ satırını günceller. Kolon yetkisi gereği yalnızca
+-- full_name / display_name yazılabilir; role, salon_id, is_active ayrıca tetikleyiciyle kilitli.
+create policy "profiles_update_self" on public.profiles
+  for update to authenticated
+  using (id = auth.uid() and salon_id = public.current_salon_id())
+  with check (id = auth.uid() and salon_id = public.current_salon_id());
+
+-- İkinci katman: istemciden gelen hiçbir güncelleme id / role / salon_id / is_active değiştiremez
+-- (kolon yetkisi yanlışlıkla genişletilse bile kimse kendini admin/patron yapamaz).
+-- Sunucu (service role) ve SQL Editor bu kontrolden muaftır.
+create or replace function public.protect_profile_columns()
+returns trigger
+language plpgsql
+as $$
+begin
+  if auth.uid() is not null and coalesce(auth.jwt() ->> 'role', '') <> 'service_role' then
+    if new.id is distinct from old.id
+       or new.role is distinct from old.role
+       or new.salon_id is distinct from old.salon_id
+       or new.is_active is distinct from old.is_active
+       or new.created_at is distinct from old.created_at then
+      raise exception 'Rol, salon ve hesap durumu buradan değiştirilemez'
+        using errcode = '42501';
+    end if;
+  end if;
+  new.full_name    := nullif(trim(new.full_name), '');
+  new.display_name := nullif(regexp_replace(trim(new.display_name), '\s+', ' ', 'g'), '');
+  return new;
+end;
+$$;
+
+drop trigger if exists profiles_protect_columns on public.profiles;
+create trigger profiles_protect_columns
+  before update on public.profiles
+  for each row execute function public.protect_profile_columns();
+
+-- Görünen ad: boş olamaz (NULL = henüz atanmamış), en fazla 60 karakter
+alter table public.profiles drop constraint if exists profiles_display_name_check;
+alter table public.profiles
+  add constraint profiles_display_name_check
+  check (display_name is null or char_length(display_name) between 1 and 60) not valid;
 
 -- staff (takvim personeli) ----------------------------------------------
 create policy "staff_select" on public.staff

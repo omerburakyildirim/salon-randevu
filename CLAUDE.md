@@ -100,7 +100,10 @@ Fazlar halinde ilerle. Her faz sonunda `npm run build` hatasız geçmeli, kısa 
     (`staff` / `services` yazma `is_salon_manager()`, `salons` güncelleme `is_salon_admin()`).
 - **Güvenlik kuralları (kritik):**
   - RLS yetki tablosu `supabase/schema.sql` RLS bölümünün başında; `supabase/rls.sql` onun tek başına çalıştırılabilir
-    kopyası (ikisini birlikte güncelle). RLS bölümü ilgili tablolardaki **tüm** politikaları silip yeniden kurar —
+    kopyasıdır ve **üretilir**: schema.sql'i değiştirdikten sonra `npm run db:rls` (elle düzenleme).
+  - `profiles`: istemci yalnızca `full_name` / `display_name` yazabilir (kolon yetkisi); herkes yalnızca KENDİ satırını
+    (`profiles_update_self`, Hesabım → `DisplayNameForm`), admin/patron hiyerarşiyle başkalarını. `protect_profile_columns`
+    tetikleyicisi istemciden gelen id/role/salon_id/is_active değişikliğini reddeder (service role muaf). RLS bölümü ilgili tablolardaki **tüm** politikaları silip yeniden kurar —
     izin verici politikalar VEYA ile birleştiği için artık politika bırakma. staff rolü salons/profiles/staff/services
     tablolarında yalnızca SELECT yapar; customers + appointments herkese açık (ortak takvim).
   - Supabase'de RLS'in engellediği UPDATE/DELETE **hata döndürmez, 0 satır etkiler**. Her yazmada `.select()` ile dönen

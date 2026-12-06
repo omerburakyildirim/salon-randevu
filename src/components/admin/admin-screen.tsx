@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { setStaffActive } from "@/app/(app)/yonetim/actions";
-import { AccountCard, SignOutButton } from "@/components/account/account-card";
+import { AccountCard, DisplayNameForm, SignOutButton } from "@/components/account/account-card";
 import { useSalon } from "@/components/app/salon-provider";
 import { EmptyState } from "@/components/common/empty-state";
 import { PageHeader } from "@/components/common/page-header";
@@ -71,6 +71,7 @@ export function AdminScreen() {
 
       <div className="space-y-8 px-5 py-5">
         <AccountCard />
+        <DisplayNameForm />
 
         {/* Personel yönetimi — yalnızca admin ve patron (staff için gizli; RLS + Server Action da engeller) */}
         {isManager && (
