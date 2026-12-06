@@ -18,6 +18,8 @@ export type Profile = {
   id: string;
   salon_id: string | null;
   full_name: string | null;
+  /** Görünen ad / kullanıcı adı (admin/patron değiştirir; e-posta sabit) */
+  display_name: string | null;
   role: ProfileRole;
   /** false → erişim kapatılmış (pasif eleman) */
   is_active: boolean;
@@ -69,8 +71,10 @@ export type Appointment = {
   deposit_amount: number;
   notes: string | null;
   status: AppointmentStatus;
-  /** Kaydı oluşturan kullanıcı (auth.users.id) — DB tetikleyicisi doldurur */
-  created_by: string | null;
+  /** İMZA: randevuyu sisteme giren hesap (auth.users.id) — işlemi yapacak personel değil (o: staff_id). DB doldurur. */
+  created_by_user_id: string | null;
+  /** İMZA: kayıt anındaki görünen ad (snapshot; sonradan ad değişse de sabit kalır) */
+  created_by_name: string | null;
   created_at: string;
   updated_at: string;
 };

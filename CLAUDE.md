@@ -99,7 +99,13 @@ Fazlar halinde ilerle. Her faz sonunda `npm run build` hatasız geçmeli, kısa 
   - `staff`: ortak takvimi tam kullanır; yönetim ayarları gizli (`useSalon().isManager`) ve RLS'te kapalı
     (`staff` / `services` yazma `is_salon_manager()`, `salons` güncelleme `is_salon_admin()`).
 - **Ortak takvim:** tüm aktif kullanıcılar müşteri ve randevuların tamamını görür, ekler, düzenler; herhangi bir aktif
-  personel adına veya "Atanmamış". `appointments.created_by` DB tetikleyicisiyle dolar (yalnızca kayıt amaçlı).
+  personel adına veya "Atanmamış".
+- **Koltuk ≠ imza (asla karıştırma):** `appointments.staff_id` / `staff.name` = işlemi yapacak personel (takvim sütunu,
+  renk). `appointments.created_by_user_id` + `created_by_name` = randevuyu sisteme giren hesap (imza). İmzayı DB
+  tetikleyicisi yazar (istemci gönderemez/değiştiremez); `created_by_name`, o anki `profiles.display_name`'in kopyasıdır
+  (snapshot) ve ad sonradan değişse de sabit kalır. İmza takvimde gösterilmez; yalnızca randevu detayının altında
+  "Kaydı oluşturan: …" satırı. `profiles.display_name` (görünen ad) yalnızca `updateDisplayName` eylemiyle değişir
+  (admin: admin olmayan herkes + kendisi; patron: staff + kendisi); giriş e-postası sabit kalır.
 - Hesap oluşturma / Pasif-Aktif / şifre: `src/app/(app)/yonetim/actions.ts` (önce `requireManager()`, hesaplı hedefte
   `checkTarget()` hiyerarşisi, sonra service role; `email_confirm: true`). Pasif = `profiles.is_active=false` (RLS anında
   kapanır: `current_salon_id()` NULL) + Auth ban + `staff.is_active=false` (seçim listesinden gizlenir); randevular silinmez.

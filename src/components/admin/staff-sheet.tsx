@@ -18,6 +18,7 @@ import {
   createStaffAccount,
   getStaffAccount,
   setStaffActive,
+  updateDisplayName,
   updateStaffPassword,
 } from "@/app/(app)/yonetim/actions";
 import { AppSheet } from "@/components/common/app-sheet";
@@ -58,6 +59,8 @@ export function StaffSheet({
     profile,
     memberRoles,
     setMemberRole,
+    memberNames,
+    setMemberName,
     upsertStaffLocal,
     removeStaffLocal,
   } = useSalon();
@@ -70,8 +73,12 @@ export function StaffSheet({
   // Hiyerarşi: admin → admin olmayan herkes; patron → yalnızca staff; kimse kendini / admin hesabını yönetemez
   const canManageAccount =
     hasAccount && !isSelf && canManageRole(profile?.role, targetRole);
+  // Görünen ad (imza): kendisi veya yönetebildiği hesap
+  const canEditDisplayName = hasAccount && (isSelf || canManageAccount);
+  const initialDisplayName = staff?.profile_id ? (memberNames[staff.profile_id] ?? "") : "";
 
   const [name, setName] = useState(staff?.name ?? "");
+  const [displayName, setDisplayName] = useState(initialDisplayName);
   const [color, setColor] = useState(
     staff?.color_hex ?? nextStaffColor(allStaff.map((s) => s.color_hex)),
   );
@@ -166,6 +173,22 @@ export function StaffSheet({
     if (result.error) {
       toast.error("Kaydedilemedi", { description: result.error.message });
       return;
+    }
+    // Görünen ad (imza) ayrı: profiles.display_name — sunucu eylemiyle
+    const trimmedDisplay = displayName.trim();
+    if (
+      staff?.profile_id &&
+      canEditDisplayName &&
+      trimmedDisplay &&
+      trimmedDisplay !== initialDisplayName
+    ) {
+      const res = await updateDisplayName(staff.id, trimmedDisplay);
+      if (!res.ok) {
+        upsertStaffLocal(result.data);
+        toast.error("Görünen ad güncellenemedi", { description: res.error });
+        return;
+      }
+      setMemberName(staff.profile_id, res.data);
     }
     upsertStaffLocal(result.data);
     toast.success(isEdit ? "Personel güncellendi" : `${trimmed} eklendi`);
@@ -335,7 +358,7 @@ export function StaffSheet({
 
         <div className="space-y-2">
           <Label htmlFor="staff-name" className="text-sm text-muted-foreground">
-            Ad Soyad
+            {isEdit ? "Takvim adı (koltuk)" : "Ad Soyad"}
           </Label>
           <Input
             id="staff-name"
@@ -414,6 +437,29 @@ export function StaffSheet({
                       : (account?.email ?? "E-posta alınamadı")}
                   </p>
                 </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="staff-display-name" className="text-sm text-muted-foreground">
+                  Görünen ad (kullanıcı adı / imza)
+                </Label>
+                {canEditDisplayName ? (
+                  <Input
+                    id="staff-display-name"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="Örn. Ahmet"
+                    maxLength={60}
+                    autoComplete="off"
+                    autoCapitalize="words"
+                    className={FIELD}
+                  />
+                ) : (
+                  <p className="px-1 text-base">{initialDisplayName || "—"}</p>
+                )}
+                <p className="px-1 text-xs text-muted-foreground">
+                  Randevulardaki “Kaydı oluşturan” imzası bu addır. Değiştirince giriş e-postası aynı kalır; eski
+                  randevulardaki imzalar o günkü adla kalır.
+                </p>
               </div>
               {account?.lastSignInAt && (
                 <p className="text-xs text-muted-foreground">

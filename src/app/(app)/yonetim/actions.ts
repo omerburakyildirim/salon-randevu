@@ -131,7 +131,14 @@ export async function createStaffAccount(input: {
   // Profil tetikleyiciyle oluşur; salon / rol (daima staff) / aktiflik kesinleştirilir
   const { error: profileErr } = await admin
     .from("profiles")
-    .upsert({ id: userId, salon_id: ctx.salonId, full_name: fullName, role: "staff", is_active: true });
+    .upsert({
+      id: userId,
+      salon_id: ctx.salonId,
+      full_name: fullName,
+      display_name: fullName,
+      role: "staff",
+      is_active: true,
+    });
   if (profileErr) return rollback(`Profil oluşturulamadı: ${profileErr.message}`);
 
   if (existing) {
@@ -252,4 +259,34 @@ export async function getStaffAccount(
   const { data, error } = await admin.auth.admin.getUserById(staff.profile_id);
   if (error) return fail(error.message);
   return { ok: true, data: { email: data.user.email ?? null, lastSignInAt: data.user.last_sign_in_at ?? null } };
+}
+
+const MAX_DISPLAY_NAME = 60;
+
+/**
+ * Hesabın görünen adını (kullanıcı adı / randevu imzası) değiştirir; giriş e-postası aynı kalır.
+ * admin → admin olmayan herkes + kendisi; patron → staff hesapları + kendisi.
+ * Eski randevulardaki imzalar (created_by_name) değişmez.
+ */
+export async function updateDisplayName(staffId: string, displayName: string): Promise<ActionResult<string>> {
+  const ctx = await requireManager();
+  if (!ctx.ok) return ctx;
+
+  const name = displayName.trim().replace(/\s+/g, " ");
+  if (!name) return fail("Görünen ad boş olamaz.");
+  if (name.length > MAX_DISPLAY_NAME) return fail(`Görünen ad en fazla ${MAX_DISPLAY_NAME} karakter olabilir.`);
+
+  const { data: staff } = await ctx.supabase.from("staff").select("profile_id").eq("id", staffId).maybeSingle();
+  if (!staff?.profile_id) return fail("Bu personelin giriş hesabı yok.");
+
+  const admin = createAdminClient();
+  if (!admin) return fail(NO_SERVICE_KEY);
+  if (staff.profile_id !== ctx.userId) {
+    const denied = await checkTarget(ctx, admin, staff.profile_id);
+    if (denied) return denied;
+  }
+
+  const { error } = await admin.from("profiles").update({ display_name: name }).eq("id", staff.profile_id);
+  if (error) return fail(error.message);
+  return { ok: true, data: name };
 }

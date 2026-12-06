@@ -109,13 +109,14 @@ async function main() {
     }
 
     // Profil: salon + rol + aktif
-    const { data: existingProfile } = await db.from("profiles").select("full_name").eq("id", user.id).maybeSingle();
+    const { data: existingProfile } = await db.from("profiles").select("full_name, display_name").eq("id", user.id).maybeSingle();
     const { error: profErr } = await db.from("profiles").upsert({
       id: user.id,
       salon_id: salonId,
       role: acc.role,
       is_active: true,
       full_name: existingProfile?.full_name || acc.name,
+      display_name: existingProfile?.display_name || existingProfile?.full_name || acc.name,
     });
     if (profErr) die(`${email} profili yazılamadı: ${profErr.message}`);
 

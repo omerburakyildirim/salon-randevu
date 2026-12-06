@@ -20,6 +20,9 @@ create table if not exists public.profiles (
   id          uuid primary key references auth.users (id) on delete cascade,
   salon_id    uuid references public.salons (id) on delete set null,
   full_name   text,
+  -- Görünen ad / kullanıcı adı: admin/patron Personel ekranından değiştirir (e-posta sabit kalır).
+  -- Randevu imzası (created_by_name) bu adın o anki kopyasıdır.
+  display_name text,
   role        text not null default 'staff' check (role in ('admin', 'patron', 'staff')),
   is_active   boolean not null default true,
   created_at  timestamptz not null default now()
@@ -27,6 +30,10 @@ create table if not exists public.profiles (
 create index if not exists profiles_salon_id_idx on public.profiles (salon_id);
 -- Mevcut kurulumlar için (tekrar çalıştırılabilir)
 alter table public.profiles add column if not exists is_active boolean not null default true;
+alter table public.profiles add column if not exists display_name text;
+update public.profiles
+   set display_name = nullif(trim(full_name), '')
+ where display_name is null and nullif(trim(full_name), '') is not null;
 
 -- Oturumdaki kullanıcının salonu. RLS politikalarında ve kolon varsayılanlarında kullanılır.
 -- SECURITY DEFINER: profiles tablosunun kendi RLS'ine takılmadan (sonsuz döngü olmadan) okur.
@@ -164,8 +171,10 @@ create table if not exists public.appointments (
   notes             text,
   status            text not null default 'scheduled'
                       check (status in ('scheduled', 'completed', 'cancelled')),
-  -- Kaydı oluşturan kullanıcı (yalnızca kayıt amaçlı; takvim herkes için ortak)
-  created_by        uuid default auth.uid() references auth.users (id) on delete set null,
+  -- İMZA (audit): randevuyu sisteme giren hesap — "işlemi yapacak personel" (staff_id) ile karıştırmayın.
+  -- Tetikleyici doldurur; istemci değiştiremez. created_by_name o anki görünen adın kopyasıdır (snapshot).
+  created_by_user_id uuid references auth.users (id) on delete set null,
+  created_by_name    text,
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now(),
   constraint appointments_time_order check (end_time > start_time)
@@ -173,7 +182,20 @@ create table if not exists public.appointments (
 create index if not exists appointments_salon_date_idx  on public.appointments (salon_id, appointment_date);
 create index if not exists appointments_staff_date_idx  on public.appointments (staff_id, appointment_date);
 create index if not exists appointments_customer_idx    on public.appointments (customer_id);
-alter table public.appointments add column if not exists created_by uuid default auth.uid() references auth.users (id) on delete set null;
+-- Eski kurulumlar: created_by → created_by_user_id
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+             where table_schema = 'public' and table_name = 'appointments' and column_name = 'created_by')
+     and not exists (select 1 from information_schema.columns
+             where table_schema = 'public' and table_name = 'appointments' and column_name = 'created_by_user_id') then
+    alter table public.appointments rename column created_by to created_by_user_id;
+  end if;
+end;
+$$;
+alter table public.appointments add column if not exists created_by_user_id uuid references auth.users (id) on delete set null;
+alter table public.appointments alter column created_by_user_id drop default;
+alter table public.appointments add column if not exists created_by_name text;
 
 -- ---------------------------------------------------------------------
 --  TETİKLEYİCİLER
@@ -220,16 +242,31 @@ create trigger appointments_check_tenant
   before insert or update on public.appointments
   for each row execute function public.check_appointment_tenant();
 
--- created_by: eklerken oturumdaki kullanıcı (istemci değiştiremez), güncellemede korunur
+-- İmza: eklerken oturumdaki hesap + o anki görünen adı (snapshot). İstemcinin gönderdiği değer yok sayılır.
+-- Güncellemede ikisi de korunur → görünen ad sonradan değişse de eski randevularda o günkü isim kalır.
 create or replace function public.set_appointment_created_by()
 returns trigger
 language plpgsql
+security definer
+set search_path = public
 as $$
 begin
   if tg_op = 'INSERT' then
-    new.created_by := coalesce(auth.uid(), new.created_by);
+    if auth.uid() is not null then
+      new.created_by_user_id := auth.uid();
+      select coalesce(
+               nullif(trim(p.display_name), ''),
+               nullif(trim(p.full_name), ''),
+               split_part(u.email, '@', 1)
+             )
+        into new.created_by_name
+        from auth.users u
+        left join public.profiles p on p.id = u.id
+       where u.id = auth.uid();
+    end if;
   else
-    new.created_by := old.created_by;
+    new.created_by_user_id := old.created_by_user_id;
+    new.created_by_name    := old.created_by_name;
   end if;
   return new;
 end;
@@ -239,6 +276,18 @@ drop trigger if exists appointments_set_created_by on public.appointments;
 create trigger appointments_set_created_by
   before insert or update on public.appointments
   for each row execute function public.set_appointment_created_by();
+
+-- Bu özellikten önceki randevular: imzası boş olanlara BİR KERELİK o anki görünen ad yazılır (sonra sabit kalır).
+-- İmza ve updated_at tetikleyicileri bu toplu düzeltme için geçici olarak kapatılır.
+alter table public.appointments disable trigger appointments_set_created_by;
+alter table public.appointments disable trigger appointments_set_updated_at;
+update public.appointments a
+   set created_by_name = coalesce(nullif(trim(p.display_name), ''), nullif(trim(p.full_name), ''))
+  from public.profiles p
+ where a.created_by_name is null
+   and a.created_by_user_id = p.id;
+alter table public.appointments enable trigger appointments_set_updated_at;
+alter table public.appointments enable trigger appointments_set_created_by;
 
 -- Yeni auth kullanıcısı için otomatik profil.
 -- salon_id YALNIZCA admin tarafından (Dashboard'da "user metadata" ile) verilirse bağlanır;
@@ -250,10 +299,11 @@ security definer
 set search_path = public
 as $$
 begin
-  insert into public.profiles (id, salon_id, full_name, role)
+  insert into public.profiles (id, salon_id, full_name, display_name, role)
   values (
     new.id,
     nullif(new.raw_app_meta_data ->> 'salon_id', '')::uuid,
+    coalesce(new.raw_user_meta_data ->> 'full_name', split_part(new.email, '@', 1)),
     coalesce(new.raw_user_meta_data ->> 'full_name', split_part(new.email, '@', 1)),
     'staff'
   )

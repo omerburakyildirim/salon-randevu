@@ -36,6 +36,7 @@ export function AdminScreen() {
     profile,
     isManager,
     memberRoles,
+    memberNames,
     userEmail,
     staff,
     services,
@@ -60,7 +61,12 @@ export function AdminScreen() {
   const openService = (item: Service | null) =>
     setServiceSheet((s) => ({ open: true, item, key: s.key + 1 }));
 
-  const displayName = profile?.full_name || userEmail || "Kullanıcı";
+  const displayName =
+    (profile && memberNames[profile.id]) ||
+    profile?.display_name ||
+    profile?.full_name ||
+    userEmail ||
+    "Kullanıcı";
 
   return (
     <>
@@ -105,6 +111,7 @@ export function AdminScreen() {
                   <StaffRow
                     key={s.id}
                     staff={s}
+                    displayName={s.profile_id ? (memberNames[s.profile_id] ?? null) : null}
                     isSelf={Boolean(
                       s.profile_id && s.profile_id === profile?.id,
                     )}
@@ -284,6 +291,7 @@ function StaffRow({
   staff: s,
   isSelf,
   role,
+  displayName,
   canManage,
   onOpen,
   onChanged,
@@ -292,6 +300,8 @@ function StaffRow({
   isSelf: boolean;
   /** Bağlı hesabın rolü (hesapsızsa null) */
   role: ProfileRole | null;
+  /** Bağlı hesabın görünen adı (imza) */
+  displayName: string | null;
   /** Oturumdaki kullanıcı bu personeli yönetebilir mi (hiyerarşi) */
   canManage: boolean;
   onOpen: () => void;
@@ -347,6 +357,7 @@ function StaffRow({
               <>
                 <KeyRound className="size-3" />{" "}
                 {role ? ROLE_LABEL[role] : "Hesap"}
+                {displayName && displayName !== s.name && ` · ${displayName}`}
                 {isSelf && " · siz"}
               </>
             ) : (

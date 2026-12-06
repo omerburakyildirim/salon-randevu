@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { AlertTriangle, CalendarDays, ChevronDown, Loader2, Trash2 } from "lucide-react";
+import { AlertTriangle, CalendarDays, ChevronDown, Loader2, PenLine, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppSheet } from "@/components/common/app-sheet";
 import { useSalon } from "@/components/app/salon-provider";
@@ -552,6 +552,19 @@ export function AppointmentSheet({
             </div>
           )}
         </section>
+
+        {/* İMZA: kaydı sisteme giren hesap (işlemi yapacak personel değil) — yalnızca detayda, sade */}
+        {isEdit && (
+          <p className="flex items-center gap-2 border-t border-border/60 pt-4 text-sm text-muted-foreground">
+            <PenLine className="size-4 shrink-0" />
+            <span className="min-w-0 truncate">
+              Kaydı oluşturan:{" "}
+              <span className="text-foreground">{appointment.created_by_name ?? "Bilinmiyor"}</span>
+              <span aria-hidden> · </span>
+              {formatTr(new Date(appointment.created_at), "d MMM yyyy HH:mm")}
+            </span>
+          </p>
+        )}
       </form>
     </AppSheet>
   );

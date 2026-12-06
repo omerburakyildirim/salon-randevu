@@ -29,6 +29,9 @@ type SalonContextValue = {
   /** Salon üyelerinin rolleri: profiles.id → rol (personel satırlarında yetki göstermek için) */
   memberRoles: Record<string, ProfileRole>;
   setMemberRole: (profileId: string, role: ProfileRole) => void;
+  /** Hesapların görünen adları: profiles.id → display_name */
+  memberNames: Record<string, string>;
+  setMemberName: (profileId: string, name: string) => void;
   salon: Salon | null;
   /** Tüm personel (pasifler dahil), sıralı */
   staff: Staff[];
@@ -70,6 +73,7 @@ export function SalonProvider({ children }: { children: ReactNode }) {
   const [staff, setStaff] = useState<Staff[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [memberRoles, setMemberRoles] = useState<Record<string, ProfileRole>>({});
+  const [memberNames, setMemberNames] = useState<Record<string, string>>({});
   const [reloadKey, setReloadKey] = useState(0);
 
   // İlk yükleme: kullanıcı → profil → salon + katalog
@@ -111,7 +115,7 @@ export function SalonProvider({ children }: { children: ReactNode }) {
         supabase.from("salons").select("*").eq("id", prof.salon_id).maybeSingle(),
         supabase.from("staff").select("*"),
         supabase.from("services").select("*"),
-        supabase.from("profiles").select("id, role"),
+        supabase.from("profiles").select("id, role, display_name, full_name"),
       ]);
       if (cancelled) return;
       const firstErr = salonRes.error ?? staffRes.error ?? servicesRes.error;
@@ -124,6 +128,9 @@ export function SalonProvider({ children }: { children: ReactNode }) {
       setStaff(sortStaff(staffRes.data ?? []));
       setServices(sortServices(servicesRes.data ?? []));
       setMemberRoles(Object.fromEntries((membersRes.data ?? []).map((m) => [m.id, m.role])));
+      setMemberNames(
+        Object.fromEntries((membersRes.data ?? []).map((m) => [m.id, m.display_name || m.full_name || ""])),
+      );
       setStatus("ready");
     })();
 
@@ -213,6 +220,10 @@ export function SalonProvider({ children }: { children: ReactNode }) {
     (profileId: string, role: ProfileRole) => setMemberRoles((prev) => ({ ...prev, [profileId]: role })),
     [],
   );
+  const setMemberName = useCallback(
+    (profileId: string, name: string) => setMemberNames((prev) => ({ ...prev, [profileId]: name })),
+    [],
+  );
 
   const value = useMemo<SalonContextValue>(
     () => ({
@@ -224,6 +235,8 @@ export function SalonProvider({ children }: { children: ReactNode }) {
       isManager,
       memberRoles,
       setMemberRole,
+      memberNames,
+      setMemberName,
       salon,
       staff,
       activeStaff,
@@ -244,6 +257,8 @@ export function SalonProvider({ children }: { children: ReactNode }) {
       isManager,
       memberRoles,
       setMemberRole,
+      memberNames,
+      setMemberName,
       salon,
       staff,
       activeStaff,
