@@ -96,3 +96,9 @@ export type Database = {
     CompositeTypes: { [_ in never]: never };
   };
 };
+
+/** Listelerde gösterim için müşterinin özet bilgisi */
+export type CustomerLite = Pick<Customer, "id" | "full_name" | "phone">;
+
+/** Takvimde gösterilen randevu: müşteri özeti eklenmiş hâli */
+export type DayAppointment = Appointment & { customer: CustomerLite | null };

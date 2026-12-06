@@ -24,6 +24,12 @@ Sıradan web sitesi / sıkışık Google Takvim gibi **görünmemeli**; App Stor
 - **Hızlı kayıt:** sağ altta sabit `+` (FAB) → alttan kayan Drawer/Sheet form; yeni sayfaya gitmeden ~5 sn'de randevu.
 - **Alt navigasyon (4 sekme):** `Takvim` · `Ara / Uzak` · `Müşteriler` · `Yönetim`
   (Yönetim: personel ekle/renk seç, işlem türleri/süreleri, tek tıkla CSV yedek, çıkış).
+- **Çalışma saatleri: 08:00 – 20:00 (12 saat).** Takvim günü bu aralıkta 30 dk'lık dikey satırlar olarak
+  çizilir (son satır 19:30, altında 20:00 "Gün sonu"); randevu formundaki saat ızgarası 08–19 başlangıç saatlerini
+  gösterir (6 sütun × 2 satır, yatay kaydırma yok). Sabitler: `WORK_START_MIN` / `WORK_END_MIN` (`src/lib/time.ts`) —
+  aralık yalnızca buradan değiştirilir. Aralık dışındaki mevcut randevular gizlenmez (görünüm onları kapsayacak kadar
+  genişler); 20:00'ı geçen kayıt engellenmez, sadece uyarı gösterilir.
+- **Boş saate dokunma:** takvimde boş satıra veya saat etiketine dokununca randevu formu o saat seçili açılır.
 - **Masaüstü:** ortalanmış mobil/tablet görünümü veya geniş ekranda personel sütunlu takvim.
 
 ## 3. Veritabanı (Supabase, multi-tenant)
@@ -51,10 +57,29 @@ Fazlar halinde ilerle. Her faz sonunda `npm run build` hatasız geçmeli, kısa 
   (tablolar + RLS + Realtime), mobil Giriş ekranı.
 - **Faz 2:** Uygulama iskeleti (alt navigasyon, tema, tarih şeridi, Ay/Yıl seçici, personel filtreleri), Yönetim'den personel/işlem ekleme.
 - **Faz 3:** Bottom Sheet randevu ekle/düzenle formu, çakışma uyarısı, Realtime senkronizasyon.
+  - **Randevu formu odağı:** *hangi saatte, kim (müşteri), hangi işlem için* gelecek. Form bu üçlüyü en hızlı şekilde aldırmalı.
+  - **Müşteri adı ve telefon** formda doğrudan, kolayca girilebilir olmalı (ad yazarken öneri; telefon `inputMode="tel"`).
+    Listede olmayan müşteri, kayıt sırasında otomatik/tek dokunuşla oluşturulur; ayrı bir "müşteri ekle" adımı yok.
+  - **Personel seçimi zorunlu DEĞİL** (`appointments.staff_id` boş olabilir). Personelsiz randevular takvimde
+    "Atanmamış" olarak görünür ve "Tümü" filtresinde listelenir. Çakışma kontrolü yalnızca personel seçiliyse yapılır.
+  - Akışı yoracak zorunlu alan ekleme: tarih + başlangıç saati + müşteri adı yeterli; işlem seçilince bitiş saati
+    işlemin varsayılan süresinden otomatik hesaplanır.
 - **Faz 4:** `Ara / Uzak` sekmesi, `Müşteriler` geçmişi, CSV yedek, skeleton / boş durum / toast cilaları.
 
 ## Kod Yapısı & Kurallar
 - `src/lib/supabase/client.ts` (tarayıcı), `server.ts` (Server Component / Action), `proxy.ts` (oturum yenileme) — `src/proxy.ts` korumalı rotalar.
+- Uygulama sekmeleri `src/app/(app)/` route grubunda (`/`, `/ara`, `/musteriler`, `/yonetim`); `AppShell`
+  (`src/components/app/`) `SalonProvider` (profil, salon, personel, işlemler + realtime) ve `CalendarProvider`
+  (seçili gün, personel filtresi — sekme değişince korunur) sağlar. Bileşen içinden `useSalon()` / `useCalendar()`.
+- "Bugün" için `useToday()` (`src/hooks/use-today.ts`) kullanın; tarih anahtarları `yyyy-MM-dd` (`src/lib/dates.ts`).
+- Alt çekmeceler için `AppSheet` (`src/components/common/app-sheet.tsx`); formu her açılışta sıfırlamak için `key` artırın.
+- Takvim günü: `DayTimeline` — 30 dk'lık **dikey** satırlar, yatay sütun yok; aynı saatteki randevular alt alta tam
+  genişlik kart. Saat etiketi / boş satır → o saate yeni randevu. Veri: `useDayAppointments` (gün + realtime +
+  yeniden bağlanınca/ön plana dönünce yeniden çekme).
+- Randevu formu: `src/components/appointments/` (`AppointmentSheet`, `TimePicker` klavyesiz saat ızgarası,
+  `CustomerFields` satır içi öneriler). Klavye: `AppSheet`, Base UI `Drawer.VirtualKeyboardProvider` kullanır; alt
+  aksiyon alanı `--drawer-keyboard-inset` kadar yukarı itilir → "Kaydet" klavye açıkken de görünür. Formlarda
+  açılır (absolute) öneri menüsü kullanmayın; öneriler akış içinde (inline) olsun.
 - Tipler: `src/lib/database.types.ts` (şemayla senkron tut; şema değişirse ikisini birlikte güncelle).
 - Ortam değişkenleri: `.env.local` → `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (örnek: `.env.example`).
 - `next.config.ts` içinde `cacheComponents: true` açık: sunucuda `cookies()` gibi dinamik API'ler `<Suspense>` içinde kullanılmalı.
