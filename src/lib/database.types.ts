@@ -18,6 +18,8 @@ export type Profile = {
   salon_id: string | null;
   full_name: string | null;
   role: ProfileRole;
+  /** false → erişim kapatılmış (pasif eleman) */
+  is_active: boolean;
   created_at: string;
 };
 
@@ -28,6 +30,8 @@ export type Staff = {
   color_hex: string;
   is_active: boolean;
   sort_order: number;
+  /** Bağlı giriş hesabı (profiles.id); hesapsız personelde null */
+  profile_id: string | null;
   created_at: string;
 };
 
@@ -64,6 +68,8 @@ export type Appointment = {
   deposit_amount: number;
   notes: string | null;
   status: AppointmentStatus;
+  /** Kaydı oluşturan kullanıcı (auth.users.id) — DB tetikleyicisi doldurur */
+  created_by: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -81,6 +87,7 @@ export type Database = {
     Views: { [_ in never]: never };
     Functions: {
       current_salon_id: { Args: Record<string, never>; Returns: string | null };
+      is_salon_admin: { Args: Record<string, never>; Returns: boolean };
       find_appointment_conflicts: {
         Args: {
           p_staff_id: string;

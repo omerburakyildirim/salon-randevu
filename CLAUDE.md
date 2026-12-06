@@ -90,6 +90,14 @@ Fazlar halinde ilerle. Her faz sonunda `npm run build` hatasız geçmeli, kısa 
 - CSV yedek: `BackupCard` (Yönetim) + `src/lib/csv.ts` — `;` ayırıcı, UTF-8 BOM (Türkçe Excel), iOS'ta paylaşım sayfası.
 - Tipler: `src/lib/database.types.ts` (şemayla senkron tut; şema değişirse ikisini birlikte güncelle).
 - Ortam değişkenleri: `.env.local` → `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (örnek: `.env.example`).
+  Sunucuya özel: `SUPABASE_SERVICE_ROLE_KEY` (yalnızca `src/lib/supabase/admin.ts` → Server Action; asla `NEXT_PUBLIC_` değil).
+- **Ortak takvim + roller:** tüm aktif kullanıcılar (owner/admin/staff) aynı salonun tüm randevularını görür, ekler,
+  düzenler; herhangi bir aktif personel adına veya "Atanmamış" kayıt açabilir. `appointments.created_by` DB tetikleyicisiyle
+  dolar (yalnızca kayıt amaçlı, görünümü etkilemez). **Personel yönetimi yalnızca owner/admin** (`useSalon().isAdmin`;
+  RLS: `staff` tablosuna yazma `is_salon_admin()`). Hesap oluşturma / Pasif-Aktif / şifre: `src/app/(app)/yonetim/actions.ts`
+  (her eylem önce `requireAdmin()`, sonra service role). Pasif = `profiles.is_active=false` (RLS anında kapanır:
+  `current_salon_id()` NULL döner) + Auth ban (giriş / oturum yenileme engellenir) + `staff.is_active=false` (seçim
+  listesinden gizlenir); randevular silinmez. Herkese açık kayıt (sign-up) Supabase'de kapalı kalır.
 - `next.config.ts` içinde `cacheComponents: true` açık: sunucuda `cookies()` gibi dinamik API'ler `<Suspense>` içinde kullanılmalı.
   Uygulama ekranları ağırlıklı olarak istemci bileşenidir (realtime).
 - Prerender sırasında `new Date()` / `Date.now()` render içinde okunamaz (build hatası): "bugün" değerini

@@ -21,12 +21,16 @@ create table if not exists public.profiles (
   salon_id    uuid references public.salons (id) on delete set null,
   full_name   text,
   role        text not null default 'staff' check (role in ('owner', 'admin', 'staff')),
+  is_active   boolean not null default true,
   created_at  timestamptz not null default now()
 );
 create index if not exists profiles_salon_id_idx on public.profiles (salon_id);
+-- Mevcut kurulumlar için (tekrar çalıştırılabilir)
+alter table public.profiles add column if not exists is_active boolean not null default true;
 
 -- Oturumdaki kullanıcının salonu. RLS politikalarında ve kolon varsayılanlarında kullanılır.
 -- SECURITY DEFINER: profiles tablosunun kendi RLS'ine takılmadan (sonsuz döngü olmadan) okur.
+-- Pasif (erişimi kapatılmış) kullanıcı için NULL döner → RLS tüm salon verisini anında kapatır.
 create or replace function public.current_salon_id()
 returns uuid
 language sql
@@ -34,7 +38,7 @@ stable
 security definer
 set search_path = public
 as $$
-  select salon_id from public.profiles where id = auth.uid()
+  select salon_id from public.profiles where id = auth.uid() and is_active
 $$;
 
 create or replace function public.current_role_name()
@@ -44,7 +48,18 @@ stable
 security definer
 set search_path = public
 as $$
-  select role from public.profiles where id = auth.uid()
+  select role from public.profiles where id = auth.uid() and is_active
+$$;
+
+-- Salon sahibi / yönetici mi? (Personel yönetimi yetkisi)
+create or replace function public.is_salon_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(public.current_role_name() in ('owner', 'admin'), false)
 $$;
 
 create table if not exists public.staff (
@@ -55,9 +70,12 @@ create table if not exists public.staff (
   color_hex   text not null default '#D4AF37' check (color_hex ~ '^#[0-9A-Fa-f]{6}$'),
   is_active   boolean not null default true,
   sort_order  integer not null default 0,
+  -- Giriş hesabı (varsa). Hesapsız personel de olabilir (ör. telefonu olmayan çırak).
+  profile_id  uuid unique references public.profiles (id) on delete set null,
   created_at  timestamptz not null default now()
 );
 create index if not exists staff_salon_id_idx on public.staff (salon_id);
+alter table public.staff add column if not exists profile_id uuid unique references public.profiles (id) on delete set null;
 
 create table if not exists public.services (
   id                    uuid primary key default gen_random_uuid(),
@@ -97,6 +115,8 @@ create table if not exists public.appointments (
   notes             text,
   status            text not null default 'scheduled'
                       check (status in ('scheduled', 'completed', 'cancelled')),
+  -- Kaydı oluşturan kullanıcı (yalnızca kayıt amaçlı; takvim herkes için ortak)
+  created_by        uuid default auth.uid() references auth.users (id) on delete set null,
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now(),
   constraint appointments_time_order check (end_time > start_time)
@@ -104,6 +124,7 @@ create table if not exists public.appointments (
 create index if not exists appointments_salon_date_idx  on public.appointments (salon_id, appointment_date);
 create index if not exists appointments_staff_date_idx  on public.appointments (staff_id, appointment_date);
 create index if not exists appointments_customer_idx    on public.appointments (customer_id);
+alter table public.appointments add column if not exists created_by uuid default auth.uid() references auth.users (id) on delete set null;
 
 -- ---------------------------------------------------------------------
 --  TETİKLEYİCİLER
@@ -149,6 +170,26 @@ drop trigger if exists appointments_check_tenant on public.appointments;
 create trigger appointments_check_tenant
   before insert or update on public.appointments
   for each row execute function public.check_appointment_tenant();
+
+-- created_by: eklerken oturumdaki kullanıcı (istemci değiştiremez), güncellemede korunur
+create or replace function public.set_appointment_created_by()
+returns trigger
+language plpgsql
+as $$
+begin
+  if tg_op = 'INSERT' then
+    new.created_by := coalesce(auth.uid(), new.created_by);
+  else
+    new.created_by := old.created_by;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists appointments_set_created_by on public.appointments;
+create trigger appointments_set_created_by
+  before insert or update on public.appointments
+  for each row execute function public.set_appointment_created_by();
 
 -- Yeni auth kullanıcısı için otomatik profil.
 -- salon_id YALNIZCA admin tarafından (Dashboard'da "user metadata" ile) verilirse bağlanır;
@@ -228,7 +269,11 @@ create policy "salons_update_admin" on public.salons
   using (id = public.current_salon_id() and public.current_role_name() in ('owner', 'admin'))
   with check (id = public.current_salon_id());
 
--- profiles: aynı salondakileri görür; yalnızca kendi adını güncelleyebilir (salon/rol değiştiremez)
+-- profiles: aynı salondakileri görür; yalnızca kendi adını güncelleyebilir (salon/rol/aktiflik değiştiremez).
+-- Kolon yetkisi: istemci yalnızca full_name'i güncelleyebilir; is_active/role yalnızca sunucu (service role) ile değişir.
+revoke update on public.profiles from anon, authenticated;
+grant update (full_name) on public.profiles to authenticated;
+
 drop policy if exists "profiles_select_same_salon" on public.profiles;
 create policy "profiles_select_same_salon" on public.profiles
   for select to authenticated
@@ -244,12 +289,26 @@ create policy "profiles_update_self" on public.profiles
     and role = public.current_role_name()
   );
 
--- Salon verisi tabloları: aynı salon_id'ye bağlı kullanıcılar tam yetkili
+-- Personel: salondaki herkes görür (ortak takvim, personel seçimi); yalnızca owner/admin ekler/değiştirir/siler
+drop policy if exists "staff_salon_all" on public.staff;
+drop policy if exists "staff_select_salon" on public.staff;
+create policy "staff_select_salon" on public.staff
+  for select to authenticated
+  using (salon_id = public.current_salon_id());
+
+drop policy if exists "staff_write_admin" on public.staff;
+create policy "staff_write_admin" on public.staff
+  for all to authenticated
+  using (salon_id = public.current_salon_id() and public.is_salon_admin())
+  with check (salon_id = public.current_salon_id() and public.is_salon_admin());
+
+-- Ortak takvim: aynı salon_id'ye bağlı tüm AKTİF kullanıcılar (admin + staff) işlem, müşteri ve
+-- randevuların tamamını görür, ekler, düzenler (herhangi bir personel adına veya atanmamış)
 do $$
 declare
   t text;
 begin
-  foreach t in array array['staff', 'services', 'customers', 'appointments'] loop
+  foreach t in array array['services', 'customers', 'appointments'] loop
     execute format('drop policy if exists "%1$s_salon_all" on public.%1$I', t);
     execute format(
       'create policy "%1$s_salon_all" on public.%1$I
@@ -295,6 +354,10 @@ $$;
 -- ---------------------------------------------------------------------
 --  1) Salonu oluşturun ve dönen id'yi not edin:
 --       insert into public.salons (name) values ('Salonumun Adı') returning id;
+--
+--  (Personel hesapları sonradan uygulama içinden — Yönetim > Personel — oluşturulur;
+--   bunun için sunucuda SUPABASE_SERVICE_ROLE_KEY gerekir. Aşağıdaki 2. adım yalnızca
+--   ilk salon sahibi hesabı için gereklidir.)
 --
 --  2) Dashboard > Authentication > Users > "Add user" ile çalışan hesaplarını
 --     (e-posta + şifre, "Auto Confirm User" işaretli) oluşturun.

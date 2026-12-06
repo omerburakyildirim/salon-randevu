@@ -14,13 +14,15 @@ import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import type { Profile, Salon, Service, Staff } from "@/lib/database.types";
 
-type Status = "loading" | "ready" | "no-salon" | "error";
+type Status = "loading" | "ready" | "no-salon" | "inactive" | "error";
 
 type SalonContextValue = {
   status: Status;
   error: string | null;
   userEmail: string | null;
   profile: Profile | null;
+  /** Salon sahibi / yönetici (Personel yönetimi yetkisi) */
+  isAdmin: boolean;
   salon: Salon | null;
   /** Tüm personel (pasifler dahil), sıralı */
   staff: Staff[];
@@ -89,6 +91,10 @@ export function SalonProvider({ children }: { children: ReactNode }) {
         return;
       }
       setProfile(prof);
+      if (prof && !prof.is_active) {
+        setStatus("inactive");
+        return;
+      }
       if (!prof?.salon_id) {
         setStatus("no-salon");
         return;
@@ -151,6 +157,19 @@ export function SalonProvider({ children }: { children: ReactNode }) {
     };
   }, [supabase, salonId]);
 
+  // Erişimi kapatılan eleman: uygulama ön plana dönünce hesabın hâlâ aktif olduğunu doğrula
+  const profileId = profile?.id ?? null;
+  useEffect(() => {
+    if (!profileId) return;
+    const check = async () => {
+      if (document.visibilityState !== "visible") return;
+      const { data } = await supabase.from("profiles").select("is_active").eq("id", profileId).maybeSingle();
+      if (data && !data.is_active) setStatus("inactive");
+    };
+    document.addEventListener("visibilitychange", check);
+    return () => document.removeEventListener("visibilitychange", check);
+  }, [supabase, profileId]);
+
   const upsertStaffLocal = useCallback(
     (row: Staff) => setStaff((list) => sortStaff(upsertBy(list, row))),
     [],
@@ -179,6 +198,7 @@ export function SalonProvider({ children }: { children: ReactNode }) {
   }, [supabase, router]);
 
   const activeStaff = useMemo(() => staff.filter((s) => s.is_active), [staff]);
+  const isAdmin = profile?.role === "owner" || profile?.role === "admin";
 
   const value = useMemo<SalonContextValue>(
     () => ({
@@ -186,6 +206,7 @@ export function SalonProvider({ children }: { children: ReactNode }) {
       error,
       userEmail,
       profile,
+      isAdmin,
       salon,
       staff,
       activeStaff,
@@ -202,6 +223,7 @@ export function SalonProvider({ children }: { children: ReactNode }) {
       error,
       userEmail,
       profile,
+      isAdmin,
       salon,
       staff,
       activeStaff,

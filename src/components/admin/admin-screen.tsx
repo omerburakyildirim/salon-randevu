@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { ChevronRight, Clock, LogOut, Plus, Scissors, Users } from "lucide-react";
+import { ChevronRight, Clock, KeyRound, Loader2, LogOut, Plus, Scissors, Users } from "lucide-react";
+import { toast } from "sonner";
+import { setStaffActive } from "@/app/(app)/yonetim/actions";
 import { useSalon } from "@/components/app/salon-provider";
 import { EmptyState } from "@/components/common/empty-state";
 import { PageHeader } from "@/components/common/page-header";
@@ -19,7 +21,7 @@ const ROLE_LABEL = { owner: "Salon sahibi", admin: "Yönetici", staff: "Çalış
 type SheetState<T> = { open: boolean; item: T | null; key: number };
 
 export function AdminScreen() {
-  const { salon, profile, userEmail, staff, services, signOut } = useSalon();
+  const { salon, profile, isAdmin, userEmail, staff, services, signOut, upsertStaffLocal } = useSalon();
   const [staffSheet, setStaffSheet] = useState<SheetState<Staff>>({ open: false, item: null, key: 0 });
   const [serviceSheet, setServiceSheet] = useState<SheetState<Service>>({ open: false, item: null, key: 0 });
   const [signingOut, setSigningOut] = useState(false);
@@ -51,38 +53,35 @@ export function AdminScreen() {
           )}
         </section>
 
-        {/* Personel */}
-        <Section
-          title="Personel"
-          count={staff.length}
-          onAdd={() => openStaff(null)}
-          addLabel="Personel ekle"
-        >
-          {staff.length === 0 ? (
-            <EmptyState
-              icon={Users}
-              title="Henüz personel yok"
-              description="Ekibinizi ekleyin; her birine ayırt edici bir renk verin."
-            />
-          ) : (
-            <List>
-              {staff.map((s) => (
-                <Row key={s.id} onClick={() => openStaff(s)} dimmed={!s.is_active}>
-                  <span
-                    className="grid size-10 shrink-0 place-items-center rounded-full text-base font-semibold text-[#0F0F11]"
-                    style={{ backgroundColor: s.color_hex, boxShadow: `0 0 16px ${withAlpha(s.color_hex, 0.35)}` }}
-                  >
-                    {s.name[0]?.toLocaleUpperCase("tr")}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-base font-medium">{s.name}</span>
-                  {!s.is_active && (
-                    <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">Pasif</span>
-                  )}
-                </Row>
-              ))}
-            </List>
-          )}
-        </Section>
+        {/* Personel yönetimi — yalnızca salon sahibi / yönetici */}
+        {isAdmin && (
+          <Section
+            title="Personel"
+            count={staff.length}
+            onAdd={() => openStaff(null)}
+            addLabel="Personel ekle"
+          >
+            {staff.length === 0 ? (
+              <EmptyState
+                icon={Users}
+                title="Henüz personel yok"
+                description="Ekibinizi ekleyin; her birine giriş hesabı ve ayırt edici bir renk verin."
+              />
+            ) : (
+              <ul className="divide-y divide-border overflow-hidden rounded-3xl border border-border bg-card">
+                {staff.map((s) => (
+                  <StaffRow
+                    key={s.id}
+                    staff={s}
+                    isSelf={Boolean(s.profile_id && s.profile_id === profile?.id)}
+                    onOpen={() => openStaff(s)}
+                    onChanged={upsertStaffLocal}
+                  />
+                ))}
+              </ul>
+            )}
+          </Section>
+        )}
 
         {/* İşlemler */}
         <Section
@@ -134,12 +133,14 @@ export function AdminScreen() {
         </Button>
       </div>
 
-      <StaffSheet
-        key={`staff-${staffSheet.key}`}
-        open={staffSheet.open}
-        onOpenChange={(open) => setStaffSheet((s) => ({ ...s, open }))}
-        staff={staffSheet.item}
-      />
+      {isAdmin && (
+        <StaffSheet
+          key={`staff-${staffSheet.key}`}
+          open={staffSheet.open}
+          onOpenChange={(open) => setStaffSheet((s) => ({ ...s, open }))}
+          staff={staffSheet.item}
+        />
+      )}
       <ServiceSheet
         key={`service-${serviceSheet.key}`}
         open={serviceSheet.open}
@@ -210,6 +211,88 @@ function Row({
         {children}
         <ChevronRight className="size-5 shrink-0 text-muted-foreground" />
       </button>
+    </li>
+  );
+}
+
+/** Personel satırı: dokun → düzenle; sağdaki düğme → tek dokunuşla Pasif / Aktif */
+function StaffRow({
+  staff: s,
+  isSelf,
+  onOpen,
+  onChanged,
+}: {
+  staff: Staff;
+  isSelf: boolean;
+  onOpen: () => void;
+  onChanged: (row: Staff) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+
+  async function toggle() {
+    setBusy(true);
+    const res = await setStaffActive(s.id, !s.is_active);
+    setBusy(false);
+    if (!res.ok) {
+      toast.error("Değiştirilemedi", { description: res.error });
+      return;
+    }
+    onChanged(res.data);
+    toast.success(res.data.is_active ? `${s.name} aktif` : `${s.name} pasif yapıldı`, {
+      description: res.data.is_active
+        ? undefined
+        : s.profile_id
+          ? "Girişi kapatıldı; geçmiş randevuları duruyor."
+          : "Yeni randevularda seçilemez; geçmiş randevuları duruyor.",
+    });
+  }
+
+  return (
+    <li className="flex items-center">
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-3 pl-4 text-left transition-colors active:bg-muted"
+      >
+        <span
+          className={cn(
+            "grid size-10 shrink-0 place-items-center rounded-full text-base font-semibold text-[#0F0F11]",
+            !s.is_active && "opacity-40 grayscale",
+          )}
+          style={{ backgroundColor: s.color_hex, boxShadow: `0 0 16px ${withAlpha(s.color_hex, 0.35)}` }}
+        >
+          {s.name[0]?.toLocaleUpperCase("tr")}
+        </span>
+        <span className={cn("min-w-0 flex-1", !s.is_active && "opacity-55")}>
+          <span className="block truncate text-base font-medium">{s.name}</span>
+          <span className="flex items-center gap-1 text-xs text-muted-foreground">
+            {s.profile_id ? (
+              <>
+                <KeyRound className="size-3" /> {isSelf ? "Sizin hesabınız" : "Giriş hesabı var"}
+              </>
+            ) : (
+              "Hesapsız"
+            )}
+            {!s.is_active && " · Pasif"}
+          </span>
+        </span>
+      </button>
+      {!isSelf && (
+        <button
+          type="button"
+          onClick={toggle}
+          disabled={busy}
+          className={cn(
+            "mr-3 ml-2 flex h-10 min-w-[5.5rem] shrink-0 items-center justify-center rounded-full border px-3 text-sm font-semibold active:scale-95 disabled:opacity-60",
+            s.is_active
+              ? "border-destructive/40 text-destructive"
+              : "border-emerald-500/50 bg-emerald-500/10 text-emerald-400",
+          )}
+        >
+          {busy ? <Loader2 className="size-4 animate-spin" /> : s.is_active ? "Pasif yap" : "Aktif yap"}
+        </button>
+      )}
+      {isSelf && <ChevronRight className="mr-4 size-5 shrink-0 text-muted-foreground" />}
     </li>
   );
 }

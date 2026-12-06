@@ -14,6 +14,7 @@ function translateAuthError(message: string) {
   const m = message.toLowerCase();
   if (m.includes("invalid login credentials")) return "E-posta veya şifre hatalı.";
   if (m.includes("email not confirmed")) return "E-posta adresi henüz doğrulanmamış.";
+  if (m.includes("banned")) return "Hesabınız pasif durumda. Salon yöneticinizle görüşün.";
   if (m.includes("too many requests") || m.includes("rate limit")) {
     return "Çok fazla deneme yapıldı. Lütfen biraz sonra tekrar deneyin.";
   }

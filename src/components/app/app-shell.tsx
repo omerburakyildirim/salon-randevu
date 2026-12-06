@@ -31,19 +31,26 @@ export function SalonGate({ children }: { children: ReactNode }) {
 
   if (status === "loading") return <LoadingState />;
 
-  if (status === "no-salon" || status === "error") {
+  if (status === "no-salon" || status === "inactive" || status === "error") {
     const noSalon = status === "no-salon";
+    const inactive = status === "inactive";
     return (
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center gap-6 px-6 pt-safe text-center">
         <div className="grid size-16 place-items-center rounded-2xl bg-surface-2 text-gold">
-          {noSalon ? <UserX className="size-8" /> : <AlertTriangle className="size-8" />}
+          {noSalon || inactive ? <UserX className="size-8" /> : <AlertTriangle className="size-8" />}
         </div>
         <div className="space-y-2">
           <h1 className="font-display text-2xl font-semibold">
-            {noSalon ? "Hesabınız bir salona bağlı değil" : "Veriler yüklenemedi"}
+            {inactive
+              ? "Hesabınız pasif"
+              : noSalon
+                ? "Hesabınız bir salona bağlı değil"
+                : "Veriler yüklenemedi"}
           </h1>
           <p className="text-muted-foreground">
-            {noSalon
+            {inactive
+              ? "Bu hesabın erişimi salon yöneticisi tarafından kapatıldı."
+              : noSalon
               ? `${userEmail ?? "Bu hesap"} henüz bir salona eklenmemiş. Salon yöneticinizden hesabınızı bağlamasını isteyin.`
               : (error ?? "Bilinmeyen bir hata oluştu.")}
           </p>
