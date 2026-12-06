@@ -80,6 +80,14 @@ Fazlar halinde ilerle. Her faz sonunda `npm run build` hatasız geçmeli, kısa 
   `CustomerFields` satır içi öneriler). Klavye: `AppSheet`, Base UI `Drawer.VirtualKeyboardProvider` kullanır; alt
   aksiyon alanı `--drawer-keyboard-inset` kadar yukarı itilir → "Kaydet" klavye açıkken de görünür. Formlarda
   açılır (absolute) öneri menüsü kullanmayın; öneriler akış içinde (inline) olsun.
+- Randevu kartı tek yerde: `AppointmentCard` (`src/components/appointments/appointment-card.tsx`) — takvim, arama ve
+  müşteri geçmişi aynı kartı kullanır. Randevulara müşteri özeti eklemek için `attachCustomers` (`src/lib/appointments.ts`).
+- Ara / Uzak: `src/components/search/` (ad/telefon/işlem/not + Yaklaşan/Geçmiş/Tümü/Tarih aralığı, güne göre gruplu,
+  en fazla 200 sonuç). Müşteriler: `src/components/customers/` (harf gruplu liste, detay + geçmiş + "Randevu ver").
+  Diğer sekmelerden takvime gitmek: `setSelectedDate(date)` + `router.push("/")`.
+- Liste ekranlarında canlı senkron: `useLiveRefresh(name, TABLES, salonId, onChange)` (`src/hooks/use-live-refresh.ts`;
+  `TABLES` modül düzeyinde sabit dizi olmalı). PostgREST `or()` aramalarında kullanıcı metni `sanitizeQuery` ile temizlenir.
+- CSV yedek: `BackupCard` (Yönetim) + `src/lib/csv.ts` — `;` ayırıcı, UTF-8 BOM (Türkçe Excel), iOS'ta paylaşım sayfası.
 - Tipler: `src/lib/database.types.ts` (şemayla senkron tut; şema değişirse ikisini birlikte güncelle).
 - Ortam değişkenleri: `.env.local` → `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (örnek: `.env.example`).
 - `next.config.ts` içinde `cacheComponents: true` açık: sunucuda `cookies()` gibi dinamik API'ler `<Suspense>` içinde kullanılmalı.

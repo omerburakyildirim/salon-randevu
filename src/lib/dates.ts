@@ -1,4 +1,4 @@
-import { addDays, format, parseISO } from "date-fns";
+import { addDays, differenceInCalendarDays, format, parseISO } from "date-fns";
 import { tr } from "date-fns/locale";
 
 /** Uygulama genelinde tarih ayarları: Türkçe, hafta Pazartesi başlar. */
@@ -25,4 +25,15 @@ export function formatTr(date: Date | string, pattern: string) {
 /** "09:30:00" → "09:30" */
 export function formatTime(time: string) {
   return time.slice(0, 5);
+}
+
+/** "Bugün" / "Yarın" / "3 gün sonra"… ; bir haftadan uzaksa null */
+export function relativeDayLabel(dateKey: string, todayKey: string) {
+  const diff = differenceInCalendarDays(fromDateKey(dateKey), fromDateKey(todayKey));
+  if (diff === 0) return "Bugün";
+  if (diff === 1) return "Yarın";
+  if (diff === -1) return "Dün";
+  if (diff > 1 && diff < 7) return `${diff} gün sonra`;
+  if (diff < -1 && diff > -7) return `${-diff} gün önce`;
+  return null;
 }

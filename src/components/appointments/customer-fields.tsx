@@ -5,10 +5,8 @@ import { BadgeCheck, Phone, User, UserPlus, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
 import type { CustomerLite } from "@/lib/database.types";
+import { sanitizeQuery as sanitize } from "@/lib/search";
 import { cn } from "@/lib/utils";
-
-/** PostgREST `or()` filtresini bozabilecek karakterleri temizler */
-const sanitize = (q: string) => q.replace(/[,()%*\\]/g, " ").trim();
 
 type Query = { text: string; field: "name" | "phone" };
 

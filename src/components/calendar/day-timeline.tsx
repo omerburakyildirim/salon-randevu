@@ -1,28 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { differenceInCalendarDays } from "date-fns";
-import { CheckCircle2, Phone, Plus, XCircle } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useSalon } from "@/components/app/salon-provider";
 import { useNowMinutes } from "@/hooks/use-now-minutes";
-import type { DayAppointment, Staff } from "@/lib/database.types";
-import { formatTr, fromDateKey } from "@/lib/dates";
-import { formatDuration } from "@/lib/format";
+import { AppointmentCard, UNASSIGNED_COLOR } from "@/components/appointments/appointment-card";
+import type { DayAppointment } from "@/lib/database.types";
+import { formatTr, relativeDayLabel } from "@/lib/dates";
 import { minToHHMM, timeToMin, WORK_END_MIN, WORK_START_MIN } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
 const SLOT = 30; // dakika
-const UNASSIGNED_COLOR = "#6B6A73";
-
-function relativeLabel(selected: string, today: string) {
-  const diff = differenceInCalendarDays(fromDateKey(selected), fromDateKey(today));
-  if (diff === 0) return "Bugün";
-  if (diff === 1) return "Yarın";
-  if (diff === -1) return "Dün";
-  if (diff > 1 && diff < 7) return `${diff} gün sonra`;
-  if (diff < -1 && diff > -7) return `${-diff} gün önce`;
-  return null;
-}
 
 /**
  * Günün dikey saat akışı: her 30 dakika bir satır. Yatay sütun/taşma yok; aynı saatteki randevular
@@ -88,7 +76,7 @@ export function DayTimeline({
       ?.scrollIntoView({ block: "center", behavior: "instant" as ScrollBehavior });
   }, [loading, date, isToday, nowMin, visible, slots]);
 
-  const rel = relativeLabel(date, today);
+  const rel = relativeDayLabel(date, today);
 
   return (
     <section className="flex-1 px-4 pt-4 pb-32">
@@ -214,62 +202,6 @@ function NowLine({ nowMin }: { nowMin: number }) {
         {minToHHMM(nowMin)}
       </span>
       <span className="h-px flex-1 bg-gold/70" />
-    </div>
-  );
-}
-
-function AppointmentCard({
-  appointment: a,
-  staff,
-  onEdit,
-}: {
-  appointment: DayAppointment;
-  staff: Staff | undefined;
-  onEdit: () => void;
-}) {
-  const start = timeToMin(a.start_time);
-  const end = timeToMin(a.end_time);
-  const color = staff?.color_hex ?? UNASSIGNED_COLOR;
-  const cancelled = a.status === "cancelled";
-  const completed = a.status === "completed";
-  const phone = a.customer?.phone;
-
-  return (
-    <div
-      className={cn(
-        "relative flex items-stretch overflow-hidden rounded-2xl border border-border bg-card transition-transform active:scale-[0.99]",
-        cancelled && "opacity-50",
-      )}
-    >
-      <span className="w-1.5 shrink-0" style={{ backgroundColor: color }} aria-hidden />
-      <button type="button" onClick={onEdit} className="min-w-0 flex-1 px-3 py-3 text-left">
-        <p className="flex items-center gap-1.5 text-sm text-muted-foreground tabular-nums">
-          <span className="font-semibold text-foreground">
-            {minToHHMM(start)} – {minToHHMM(end)}
-          </span>
-          <span aria-hidden>·</span>
-          <span>{formatDuration(end - start)}</span>
-          {completed && <CheckCircle2 className="ml-auto size-4 text-emerald-400" aria-label="Tamamlandı" />}
-          {cancelled && <XCircle className="ml-auto size-4 text-destructive" aria-label="İptal" />}
-        </p>
-        <p className={cn("mt-0.5 truncate text-base font-semibold", cancelled && "line-through")}>
-          {a.customer?.full_name ?? "İsimsiz müşteri"}
-        </p>
-        <p className="truncate text-sm text-muted-foreground">
-          {a.service_name || "İşlem belirtilmedi"}
-          <span aria-hidden> · </span>
-          <span style={staff ? { color } : undefined}>{staff?.name ?? "Atanmamış"}</span>
-        </p>
-      </button>
-      {phone && (
-        <a
-          href={`tel:${phone.replace(/[^\d+]/g, "")}`}
-          aria-label={`${a.customer?.full_name ?? "Müşteri"} ara`}
-          className="grid w-14 shrink-0 place-items-center border-l border-border/60 text-gold active:bg-muted"
-        >
-          <Phone className="size-5" />
-        </a>
-      )}
     </div>
   );
 }

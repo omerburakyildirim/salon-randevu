@@ -44,6 +44,7 @@ export function AppointmentSheet({
   defaultDate,
   presetStartMin,
   defaultStaffId,
+  presetCustomer,
   onSaved,
   onDeleted,
   onShowDate,
@@ -55,6 +56,8 @@ export function AppointmentSheet({
   defaultDate: string;
   presetStartMin: number | null;
   defaultStaffId: string | null;
+  /** Yeni randevuda önceden seçili müşteri (Müşteriler ekranından) */
+  presetCustomer?: CustomerLite | null;
   onSaved: (row: Appointment, customer: CustomerLite | null) => void;
   onDeleted: (id: string) => void;
   onShowDate: (date: string) => void;
@@ -72,9 +75,10 @@ export function AppointmentSheet({
       ? timeToMin(appointment.end_time) - timeToMin(appointment.start_time)
       : DEFAULT_DURATION,
   );
-  const [customer, setCustomer] = useState<CustomerLite | null>(appointment?.customer ?? null);
-  const [name, setName] = useState(appointment?.customer?.full_name ?? "");
-  const [phone, setPhone] = useState(appointment?.customer?.phone ?? "");
+  const initialCustomer = appointment ? appointment.customer : (presetCustomer ?? null);
+  const [customer, setCustomer] = useState<CustomerLite | null>(initialCustomer);
+  const [name, setName] = useState(initialCustomer?.full_name ?? "");
+  const [phone, setPhone] = useState(initialCustomer?.phone ?? "");
   const [serviceName, setServiceName] = useState(appointment?.service_name ?? "");
   const [staffId, setStaffId] = useState<string | null>(
     appointment ? appointment.staff_id : defaultStaffId,
