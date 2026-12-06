@@ -14,10 +14,12 @@ function translateAuthError(message: string) {
   const m = message.toLowerCase();
   if (m.includes("invalid login credentials")) return "E-posta veya şifre hatalı.";
   if (m.includes("email not confirmed")) return "E-posta adresi henüz doğrulanmamış.";
-  if (m.includes("too many requests") || m.includes("rate limit"))
+  if (m.includes("too many requests") || m.includes("rate limit")) {
     return "Çok fazla deneme yapıldı. Lütfen biraz sonra tekrar deneyin.";
-  if (m.includes("failed to fetch") || m.includes("network"))
-    return "Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edin.";
+  }
+  if (m.includes("failed to fetch") || m.includes("network")) {
+    return `Sunucuya ulaşılamadı (${message}). İnternet bağlantınızı kontrol edin.`;
+  }
   return "Giriş yapılamadı. Lütfen tekrar deneyin.";
 }
 
@@ -54,7 +56,7 @@ export function LoginForm() {
 
     toast.success("Hoş geldiniz");
     router.replace("/");
-    router.refresh();
+    
   }
 
   return (
