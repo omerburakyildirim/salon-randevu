@@ -1,24 +1,23 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import {
   ChevronRight,
   Clock,
   KeyRound,
   Loader2,
   Lock,
-  LogOut,
   Plus,
   Scissors,
-  ShieldCheck,
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import { setStaffActive } from "@/app/(app)/yonetim/actions";
+import { AccountCard, SignOutButton } from "@/components/account/account-card";
 import { useSalon } from "@/components/app/salon-provider";
 import { EmptyState } from "@/components/common/empty-state";
 import { PageHeader } from "@/components/common/page-header";
-import { Button } from "@/components/ui/button";
 import type { ProfileRole, Service, Staff } from "@/lib/database.types";
 import { formatDuration, formatMoney } from "@/lib/format";
 import { withAlpha } from "@/lib/colors";
@@ -37,12 +36,11 @@ export function AdminScreen() {
     isManager,
     memberRoles,
     memberNames,
-    userEmail,
     staff,
     services,
-    signOut,
     upsertStaffLocal,
   } = useSalon();
+  const router = useRouter();
   const [staffSheet, setStaffSheet] = useState<SheetState<Staff>>({
     open: false,
     item: null,
@@ -53,7 +51,11 @@ export function AdminScreen() {
     item: null,
     key: 0,
   });
-  const [signingOut, setSigningOut] = useState(false);
+  // Route koruması (istemci): admin/patron değilse içerik hiç çizilmez, ana takvime gönderilir.
+  // Sunucu tarafında proxy de /yonetim isteğini yönlendirir; asıl sınır RLS + Server Action'lardadır.
+  useEffect(() => {
+    if (!isManager) router.replace("/");
+  }, [isManager, router]);
 
   // key artırılarak form her açılışta temiz/seçili kayıtla başlar
   const openStaff = (item: Staff | null) =>
@@ -61,35 +63,14 @@ export function AdminScreen() {
   const openService = (item: Service | null) =>
     setServiceSheet((s) => ({ open: true, item, key: s.key + 1 }));
 
-  const displayName =
-    (profile && memberNames[profile.id]) ||
-    profile?.display_name ||
-    profile?.full_name ||
-    userEmail ||
-    "Kullanıcı";
+  if (!isManager) return null;
 
   return (
     <>
       <PageHeader title="Yönetim" subtitle={salon?.name} />
 
       <div className="space-y-8 px-5 py-5">
-        {/* Hesap */}
-        <section className="flex items-center gap-4 rounded-3xl border border-border bg-card p-4">
-          <div className="grid size-12 shrink-0 place-items-center rounded-full bg-gold-soft font-display text-xl font-semibold text-gold">
-            {displayName[0]?.toLocaleUpperCase("tr")}
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="truncate font-semibold">{displayName}</p>
-            <p className="truncate text-sm text-muted-foreground">
-              {userEmail}
-            </p>
-          </div>
-          {profile && (
-            <span className="shrink-0 rounded-full border border-gold/40 px-3 py-1 text-xs font-medium text-gold">
-              {ROLE_LABEL[profile.role]}
-            </span>
-          )}
-        </section>
+        <AccountCard />
 
         {/* Personel yönetimi — yalnızca admin ve patron (staff için gizli; RLS + Server Action da engeller) */}
         {isManager && (
@@ -179,25 +160,9 @@ export function AdminScreen() {
 
             <BackupCard />
           </>
-        ) : (
-          <p className="flex items-start gap-3 rounded-3xl border border-border bg-card p-4 text-sm text-muted-foreground">
-            <ShieldCheck className="mt-0.5 size-5 shrink-0 text-gold" />
-            Ortak takvimi tam yetkiyle kullanabilirsiniz. Personel ve salon
-            ayarları yalnızca admin ve patron içindir.
-          </p>
-        )}
+        ) : null}
 
-        <Button
-          variant="outline"
-          disabled={signingOut}
-          onClick={async () => {
-            setSigningOut(true);
-            await signOut();
-          }}
-          className="h-12 w-full rounded-2xl text-base text-destructive"
-        >
-          <LogOut className="size-5" /> Çıkış yap
-        </Button>
+        <SignOutButton />
       </div>
 
       {isManager && (

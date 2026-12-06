@@ -65,8 +65,8 @@ $$;
 --    patron : ortak takvim + dükkan işleyişi; personel yönetimini görür ama YALNIZCA staff
 --             rolündekileri ekler (otomatik staff), aktif/pasif yapar, şifresini değiştirir.
 --    staff  : ortak takvimi tam kullanır; yönetim ayarları gizli ve RLS ile kapalı.
---  Rol değişikliği istemciden yapılamaz (profiles'ta yalnızca full_name güncellenebilir);
---  sadece SQL Editor veya service role ile.
+--  Rol değişikliği istemciden yapılamaz (profiles'ta istemci yalnızca full_name/display_name yazabilir, o da yalnızca
+--  admin/patron); sadece SQL Editor veya service role ile.
 -- ---------------------------------------------------------------------
 alter table public.profiles drop constraint if exists profiles_role_check;
 update public.profiles set role = 'admin' where role = 'owner';   -- eski 'owner' → 'admin'
@@ -346,7 +346,19 @@ as $$
 $$;
 
 -- ---------------------------------------------------------------------
---  ROW LEVEL SECURITY
+--  ROW LEVEL SECURITY — sıkılaştırılmış (tekrar çalıştırılabilir)
+--
+--  Yetki tablosu (yalnızca AKTİF ve aynı salona bağlı kullanıcılar; pasif hesap hiçbir şey göremez):
+--    tablo         SELECT        INSERT / UPDATE / DELETE
+--    salons        herkes        UPDATE: admin + patron   (INSERT/DELETE: kimse — yalnızca SQL)
+--    profiles      herkes        UPDATE: admin + patron, hiyerarşiyle; yalnızca full_name/display_name
+--                                (INSERT/DELETE: kimse — hesaplar sunucuda service role ile)
+--    staff         herkes        admin + patron, hiyerarşiyle (patron admin'e dokunamaz);
+--                                hesaplı personel silinmez, pasif yapılır
+--    services      herkes        admin + patron
+--    customers     herkes        herkes (ortak takvim)
+--    appointments  herkes        herkes (ortak takvim)
+--  staff rolü: salons/profiles/staff/services tablolarında YALNIZCA SELECT.
 -- ---------------------------------------------------------------------
 
 alter table public.salons       enable row level security;
@@ -356,50 +368,68 @@ alter table public.services     enable row level security;
 alter table public.customers    enable row level security;
 alter table public.appointments enable row level security;
 
--- salons: kendi salonunu görür; yalnızca admin adını değiştirir
-drop policy if exists "salons_select_own" on public.salons;
-create policy "salons_select_own" on public.salons
+-- Bu tablolardaki TÜM mevcut politikaları kaldır. İzin verici (permissive) politikalar VEYA ile birleşir:
+-- eskiden kalmış ya da panelden elle eklenmiş tek bir "herkese izin" politikası tüm kısıtları boşa çıkarırdı.
+do $$
+declare
+  r record;
+begin
+  for r in
+    select policyname, tablename
+    from pg_policies
+    where schemaname = 'public'
+      and tablename in ('salons', 'profiles', 'staff', 'services', 'customers', 'appointments')
+  loop
+    execute format('drop policy %I on public.%I', r.policyname, r.tablename);
+  end loop;
+end;
+$$;
+
+-- Tablo yetkileri: giriş yapmamış (anon) hiçbir şeye erişemez; profiles'ta istemci yalnızca iki kolonu yazabilir
+revoke all on public.salons, public.profiles, public.staff, public.services, public.customers, public.appointments
+  from anon;
+revoke insert, update, delete on public.salons, public.profiles from authenticated;
+grant select on public.salons, public.profiles to authenticated;
+grant update (name) on public.salons to authenticated;
+grant update (full_name, display_name) on public.profiles to authenticated;
+grant select, insert, update, delete on public.staff, public.services, public.customers, public.appointments
+  to authenticated;
+
+-- salons ----------------------------------------------------------------
+create policy "salons_select" on public.salons
   for select to authenticated
   using (id = public.current_salon_id());
 
-drop policy if exists "salons_update_admin" on public.salons;
-create policy "salons_update_admin" on public.salons
+create policy "salons_update_manager" on public.salons
   for update to authenticated
-  using (id = public.current_salon_id() and public.is_salon_admin())
-  with check (id = public.current_salon_id());
+  using (id = public.current_salon_id() and public.is_salon_manager())
+  with check (id = public.current_salon_id() and public.is_salon_manager());
 
--- profiles: aynı salondakileri görür; yalnızca kendi adını güncelleyebilir (salon/rol/aktiflik değiştiremez).
--- Kolon yetkisi: istemci yalnızca full_name'i güncelleyebilir; is_active/role yalnızca sunucu (service role) ile değişir.
-revoke update on public.profiles from anon, authenticated;
-grant update (full_name) on public.profiles to authenticated;
-
-drop policy if exists "profiles_select_same_salon" on public.profiles;
-create policy "profiles_select_same_salon" on public.profiles
+-- profiles --------------------------------------------------------------
+-- Kendi profili her zaman okunur (pasif hesabın "Hesabınız pasif" ekranı için); salondakiler yalnızca aktifken.
+create policy "profiles_select" on public.profiles
   for select to authenticated
   using (id = auth.uid() or salon_id = public.current_salon_id());
 
-drop policy if exists "profiles_update_self" on public.profiles;
-create policy "profiles_update_self" on public.profiles
+-- staff rolü kendi profilini bile değiştiremez. admin/patron: kendisi + yönetebildiği hesaplar (can_manage_profile).
+create policy "profiles_update_manager" on public.profiles
   for update to authenticated
-  using (id = auth.uid())
+  using (
+    public.is_salon_manager()
+    and salon_id = public.current_salon_id()
+    and (id = auth.uid() or public.can_manage_profile(id))
+  )
   with check (
-    id = auth.uid()
-    and salon_id is not distinct from public.current_salon_id()
-    and role = public.current_role_name()
+    public.is_salon_manager()
+    and salon_id = public.current_salon_id()
+    and (id = auth.uid() or public.can_manage_profile(id))
   );
 
--- Personel (staff tablosu): salondaki herkes görür (ortak takvim, personel seçimi).
--- Yazma yalnızca admin/patron; hesaplı personelde hiyerarşi geçerli (can_manage_profile):
--- patron yalnızca staff rolündeki hesapları, admin admin olmayan herkesi değiştirir.
--- Kendi personel kaydının ad/rengini herkes (yönetici ise) düzenleyebilir. Hesaplı personel silinmez, pasif yapılır.
-drop policy if exists "staff_salon_all" on public.staff;
-drop policy if exists "staff_write_admin" on public.staff;
-drop policy if exists "staff_select_salon" on public.staff;
-create policy "staff_select_salon" on public.staff
+-- staff (takvim personeli) ----------------------------------------------
+create policy "staff_select" on public.staff
   for select to authenticated
   using (salon_id = public.current_salon_id());
 
-drop policy if exists "staff_insert_manager" on public.staff;
 create policy "staff_insert_manager" on public.staff
   for insert to authenticated
   with check (
@@ -408,7 +438,6 @@ create policy "staff_insert_manager" on public.staff
     and (profile_id is null or public.can_manage_profile(profile_id))
   );
 
-drop policy if exists "staff_update_manager" on public.staff;
 create policy "staff_update_manager" on public.staff
   for update to authenticated
   using (
@@ -422,42 +451,38 @@ create policy "staff_update_manager" on public.staff
     and (profile_id is null or profile_id = auth.uid() or public.can_manage_profile(profile_id))
   );
 
-drop policy if exists "staff_delete_manager" on public.staff;
 create policy "staff_delete_manager" on public.staff
   for delete to authenticated
   using (salon_id = public.current_salon_id() and public.is_salon_manager() and profile_id is null);
 
--- İşlem türleri (yönetim ayarı): herkes görür/seçer; yalnızca admin/patron ekler, değiştirir, siler
-drop policy if exists "services_salon_all" on public.services;
-drop policy if exists "services_select_salon" on public.services;
-create policy "services_select_salon" on public.services
+-- services (işlem türleri) ----------------------------------------------
+create policy "services_select" on public.services
   for select to authenticated
   using (salon_id = public.current_salon_id());
 
-drop policy if exists "services_write_manager" on public.services;
-create policy "services_write_manager" on public.services
-  for all to authenticated
+create policy "services_insert_manager" on public.services
+  for insert to authenticated
+  with check (salon_id = public.current_salon_id() and public.is_salon_manager());
+
+create policy "services_update_manager" on public.services
+  for update to authenticated
   using (salon_id = public.current_salon_id() and public.is_salon_manager())
   with check (salon_id = public.current_salon_id() and public.is_salon_manager());
 
--- Ortak takvim: aynı salon_id'ye bağlı tüm AKTİF kullanıcılar (admin, patron, staff) müşteri ve
--- randevuların tamamını görür, ekler, düzenler (herhangi bir aktif personel adına veya atanmamış)
-do $$
-declare
-  t text;
-begin
-  foreach t in array array['customers', 'appointments'] loop
-    execute format('drop policy if exists "%1$s_salon_all" on public.%1$I', t);
-    execute format(
-      'create policy "%1$s_salon_all" on public.%1$I
-         for all to authenticated
-         using (salon_id = public.current_salon_id())
-         with check (salon_id = public.current_salon_id())',
-      t
-    );
-  end loop;
-end;
-$$;
+create policy "services_delete_manager" on public.services
+  for delete to authenticated
+  using (salon_id = public.current_salon_id() and public.is_salon_manager());
+
+-- customers + appointments: ortak takvim — salondaki tüm aktif kullanıcılar (admin, patron, staff) ----
+create policy "customers_salon_all" on public.customers
+  for all to authenticated
+  using (salon_id = public.current_salon_id())
+  with check (salon_id = public.current_salon_id());
+
+create policy "appointments_salon_all" on public.appointments
+  for all to authenticated
+  using (salon_id = public.current_salon_id())
+  with check (salon_id = public.current_salon_id());
 
 -- ---------------------------------------------------------------------
 --  REALTIME (postgres_changes)

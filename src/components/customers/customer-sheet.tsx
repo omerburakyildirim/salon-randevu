@@ -105,10 +105,11 @@ export function CustomerSheet({
       return;
     }
     setSaving(true);
-    const { error } = await supabase.from("customers").delete().eq("id", customer.id);
+    // RLS engellerse Supabase hata DÖNMEZ, 0 satır siler → silinen satırı geri isteyip doğrula
+    const { data: deleted, error } = await supabase.from("customers").delete().eq("id", customer.id).select("id");
     setSaving(false);
-    if (error) {
-      toast.error("Silinemedi", { description: error.message });
+    if (error || !deleted?.length) {
+      toast.error("Silinemedi", { description: error?.message ?? "Bu işlem için yetkiniz yok." });
       return;
     }
     onDeleted(customer.id);

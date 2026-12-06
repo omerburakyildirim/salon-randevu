@@ -4,6 +4,8 @@ import type { Database } from "@/lib/database.types";
 import { isSupabaseConfigured, SUPABASE_ANON_KEY, SUPABASE_URL } from "./env";
 
 const PUBLIC_PATHS = ["/login"];
+/** Yalnızca admin + patron rollerine açık rotalar */
+const MANAGER_PATHS = ["/yonetim"];
 
 /** Oturum çerezlerini yeniler ve giriş yapmamış kullanıcıyı /login'e yönlendirir. */
 export async function updateSession(request: NextRequest) {
@@ -45,6 +47,18 @@ export async function updateSession(request: NextRequest) {
 
   if (!isLoggedIn && !isPublic) return redirectWithCookies("/login");
   if (isLoggedIn && isPublic) return redirectWithCookies("/");
+
+  // Yönetim yalnızca aktif admin / patron: diğerleri (staff, pasif, rolü okunamayan) ana takvime
+  const isAdminArea = MANAGER_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  if (isLoggedIn && isAdminArea) {
+    const { data: me } = await supabase
+      .from("profiles")
+      .select("role, is_active")
+      .eq("id", String(data?.claims?.sub ?? ""))
+      .maybeSingle();
+    const isManager = me?.is_active === true && (me.role === "admin" || me.role === "patron");
+    if (!isManager) return redirectWithCookies("/");
+  }
 
   return response;
 }

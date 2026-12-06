@@ -2,20 +2,27 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarDays, Search, Settings2, Users, type LucideIcon } from "lucide-react";
+import { CalendarDays, CircleUserRound, Search, Settings2, Users, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useSalon } from "./salon-provider";
 
 type Tab = { href: string; label: string; icon: LucideIcon };
 
-export const TABS: Tab[] = [
+const COMMON_TABS: Tab[] = [
   { href: "/", label: "Takvim", icon: CalendarDays },
   { href: "/ara", label: "Ara / Uzak", icon: Search },
   { href: "/musteriler", label: "Müşteriler", icon: Users },
-  { href: "/yonetim", label: "Yönetim", icon: Settings2 },
 ];
+/** Yalnızca admin + patron */
+const MANAGER_TAB: Tab = { href: "/yonetim", label: "Yönetim", icon: Settings2 };
+/** staff (ve rol yüklenirken): yalnızca hesap bilgisi + çıkış */
+const ACCOUNT_TAB: Tab = { href: "/hesap", label: "Hesabım", icon: CircleUserRound };
 
 export function BottomNav() {
   const pathname = usePathname();
+  const { isManager } = useSalon();
+  // Yönetim sekmesi rol doğrulanmadan asla gösterilmez
+  const tabs = [...COMMON_TABS, isManager ? MANAGER_TAB : ACCOUNT_TAB];
 
   return (
     <nav
@@ -23,7 +30,7 @@ export function BottomNav() {
       className="fixed inset-x-0 bottom-0 z-40 border-t border-border/80 bg-background/85 pb-safe backdrop-blur-xl supports-[backdrop-filter]:bg-background/70"
     >
       <ul className="mx-auto grid max-w-2xl grid-cols-4 px-safe">
-        {TABS.map(({ href, label, icon: Icon }) => {
+        {tabs.map(({ href, label, icon: Icon }) => {
           const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
           return (
             <li key={href}>

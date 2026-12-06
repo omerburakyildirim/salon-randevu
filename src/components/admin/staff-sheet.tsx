@@ -238,10 +238,11 @@ export function StaffSheet({
       return;
     }
     setSaving(true);
-    const { error } = await supabase.from("staff").delete().eq("id", staff.id);
+    // RLS engellerse Supabase hata DÖNMEZ, 0 satır siler → silinen satırı geri isteyip doğrula
+    const { data: deleted, error } = await supabase.from("staff").delete().eq("id", staff.id).select("id");
     setSaving(false);
-    if (error) {
-      toast.error("Silinemedi", { description: error.message });
+    if (error || !deleted?.length) {
+      toast.error("Silinemedi", { description: error?.message ?? "Bu işlem için yetkiniz yok." });
       return;
     }
     removeStaffLocal(staff.id);

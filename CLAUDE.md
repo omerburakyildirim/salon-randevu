@@ -98,6 +98,15 @@ Fazlar halinde ilerle. Her faz sonunda `npm run build` hatasız geçmeli, kısa 
     şifresini değiştirir. Uygulamadan eklenen her yeni hesap **daima `staff`** olur (admin/patron oluşturulamaz).
   - `staff`: ortak takvimi tam kullanır; yönetim ayarları gizli (`useSalon().isManager`) ve RLS'te kapalı
     (`staff` / `services` yazma `is_salon_manager()`, `salons` güncelleme `is_salon_admin()`).
+- **Güvenlik kuralları (kritik):**
+  - RLS yetki tablosu `supabase/schema.sql` RLS bölümünün başında; `supabase/rls.sql` onun tek başına çalıştırılabilir
+    kopyası (ikisini birlikte güncelle). RLS bölümü ilgili tablolardaki **tüm** politikaları silip yeniden kurar —
+    izin verici politikalar VEYA ile birleştiği için artık politika bırakma. staff rolü salons/profiles/staff/services
+    tablolarında yalnızca SELECT yapar; customers + appointments herkese açık (ortak takvim).
+  - Supabase'de RLS'in engellediği UPDATE/DELETE **hata döndürmez, 0 satır etkiler**. Her yazmada `.select()` ile dönen
+    satırı kontrol et (`.single()` veya `data.length`); asla "başarılı" varsayma.
+  - `/yonetim` yalnızca admin/patron: alt menüde sekme gizli (staff'a `/hesap` "Hesabım" gösterilir), `src/lib/supabase/proxy.ts`
+    sunucuda yönlendirir, `AdminScreen` istemcide de `/`'a gönderir. Asıl sınır RLS + Server Action'lardır.
 - **Ortak takvim:** tüm aktif kullanıcılar müşteri ve randevuların tamamını görür, ekler, düzenler; herhangi bir aktif
   personel adına veya "Atanmamış".
 - **Koltuk ≠ imza (asla karıştırma):** `appointments.staff_id` / `staff.name` = işlemi yapacak personel (takvim sütunu,
