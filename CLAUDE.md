@@ -1,0 +1,65 @@
+@AGENTS.md
+
+# Salon Randevu — Proje Kuralları
+
+Bir kuaför salonu için birden fazla telefondan (iOS + Android) aynı anda kullanılan, verileri anlık senkronize olan,
+native mobil uygulama hissi veren **Randevu Yönetim PWA'sı**.
+
+## 1. Teknoloji Yığını (kesin kurallar)
+- **Framework:** Next.js (App Router, v16 — `middleware` yerine `src/proxy.ts`) + TypeScript
+- **Stil & Bileşenler:** Tailwind CSS v4 + shadcn/ui (base-ui tabanlı, `src/components/ui`) + Lucide React ikonları
+- **Tarih:** date-fns, `tr` locale, hafta **Pazartesi** başlar (`weekStartsOn: 1`), **24 saat** formatı (`HH:mm`)
+- **Veritabanı / Auth / Canlı senkron:** Supabase (PostgreSQL + Auth + Realtime `postgres_changes`)
+- **PWA:** `public/manifest.json`, iOS/Android ana ekrana ekleme meta etiketleri, `safe-area-inset` boşlukları
+
+## 2. Arayüz & Tasarım Dili
+Sıradan web sitesi / sıkışık Google Takvim gibi **görünmemeli**; App Store'dan indirilmiş lüks bir mobil uygulama hissi vermeli.
+- **Tema (CSS değişkenleri, `src/app/globals.css`):** zemin `#0F0F11`, kart `#1A1A1F`, kenarlık `#2A2A32`,
+  vurgu altın/şampanya `#D4AF37`, yüksek kontrastlı tipografi. Aydınlık tema `.light` sınıfıyla değişkenler üzerinden açılabilir.
+- **Mobil ergonomi:** tek elle başparmak kullanımı; birincil aksiyonlar ekranın alt kısmında, dokunma alanları ≥ 44px.
+- **iOS zoom yok:** tüm form alanları en az `16px` (`text-base`). Bunu asla `md:text-sm` vb. ile küçültme.
+- **Üst tarih şeridi:** yatay kaydırılabilir günler. "Ay / Yıl" başlığına dokununca **Ay & Yıl seçici** açılır;
+  2027, 2028 gibi uzak tarihlere tek hamlede gidilir, oralara sınırsız randevu eklenebilir.
+- **Personel filtresi:** yatay kaydırılabilir hap butonlar ("Tümü" + her personel); her personelin kendi `color_hex` rengi.
+- **Hızlı kayıt:** sağ altta sabit `+` (FAB) → alttan kayan Drawer/Sheet form; yeni sayfaya gitmeden ~5 sn'de randevu.
+- **Alt navigasyon (4 sekme):** `Takvim` · `Ara / Uzak` · `Müşteriler` · `Yönetim`
+  (Yönetim: personel ekle/renk seç, işlem türleri/süreleri, tek tıkla CSV yedek, çıkış).
+- **Masaüstü:** ortalanmış mobil/tablet görünümü veya geniş ekranda personel sütunlu takvim.
+
+## 3. Veritabanı (Supabase, multi-tenant)
+Şema: `supabase/schema.sql` (tek kaynak). Her tablo `salon_id` ile ilişkili (ileride başka salonlar, boya formülü, kasa modülleri).
+- `salons` (id, name, created_at)
+- `profiles` (id → auth.users, salon_id, full_name, role)
+- `staff` (id, salon_id, name, color_hex, is_active)
+- `services` (id, salon_id, name, default_duration_min, default_price)
+- `customers` (id, salon_id, full_name, phone, notes, created_at)
+- `appointments` (id, salon_id, customer_id, staff_id, service_name, appointment_date, start_time, end_time,
+  deposit_amount, notes, status [scheduled/completed/cancelled], created_at, updated_at)
+
+### Kritik iş kuralları
+1. **Realtime:** A telefonunda ekle/düzenle/sil → B telefonu sayfa yenilemeden anında güncellenir (`postgres_changes`).
+2. **Çakışma kontrolü:** aynı personele aynı tarih + kesişen saat aralığında randevu yazılırsa net uyarı;
+   "Yine de kaydet" seçeneği sunulur (DB seviyesinde engellenmez).
+3. **RLS:** tüm tablolarda aktif; yalnızca giriş yapmış ve aynı `salon_id`'ye bağlı kullanıcılar kendi salon verisini okur/yazar
+   (`public.current_salon_id()` yardımcı fonksiyonu).
+4. **Hızlı müşteri seçimi:** ad yazarken mevcut müşteriler önerilir; yoksa tek tıkla yeni müşteri olarak kaydedilir.
+
+## 4. Çalışma Disiplini
+Fazlar halinde ilerle. Her faz sonunda `npm run build` hatasız geçmeli, kısa özet verilmeli ve
+**kullanıcı onayı olmadan sonraki faza geçilmemeli.**
+- **Faz 1:** Next.js + Tailwind + shadcn/ui + PWA kurulumu, Supabase istemci yapısı, `supabase/schema.sql`
+  (tablolar + RLS + Realtime), mobil Giriş ekranı.
+- **Faz 2:** Uygulama iskeleti (alt navigasyon, tema, tarih şeridi, Ay/Yıl seçici, personel filtreleri), Yönetim'den personel/işlem ekleme.
+- **Faz 3:** Bottom Sheet randevu ekle/düzenle formu, çakışma uyarısı, Realtime senkronizasyon.
+- **Faz 4:** `Ara / Uzak` sekmesi, `Müşteriler` geçmişi, CSV yedek, skeleton / boş durum / toast cilaları.
+
+## Kod Yapısı & Kurallar
+- `src/lib/supabase/client.ts` (tarayıcı), `server.ts` (Server Component / Action), `proxy.ts` (oturum yenileme) — `src/proxy.ts` korumalı rotalar.
+- Tipler: `src/lib/database.types.ts` (şemayla senkron tut; şema değişirse ikisini birlikte güncelle).
+- Ortam değişkenleri: `.env.local` → `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (örnek: `.env.example`).
+- `next.config.ts` içinde `cacheComponents: true` açık: sunucuda `cookies()` gibi dinamik API'ler `<Suspense>` içinde kullanılmalı.
+  Uygulama ekranları ağırlıklı olarak istemci bileşenidir (realtime).
+- Prerender sırasında `new Date()` / `Date.now()` render içinde okunamaz (build hatası): "bugün" değerini
+  `useEffect` içinde state'e yazın veya bileşeni `<Suspense>` ile sarın.
+- Arayüz metinleri **Türkçe**. Tarih gösterimi date-fns `tr` ile.
+- Para birimi ₺ (`Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY' })`).
