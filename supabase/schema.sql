@@ -440,8 +440,10 @@ create or replace function public.protect_profile_columns()
 returns trigger
 language plpgsql
 as $$
+declare
+  from_client boolean := auth.uid() is not null and coalesce(auth.jwt() ->> 'role', '') <> 'service_role';
 begin
-  if auth.uid() is not null and coalesce(auth.jwt() ->> 'role', '') <> 'service_role' then
+  if from_client then
     if new.id is distinct from old.id
        or new.role is distinct from old.role
        or new.salon_id is distinct from old.salon_id
@@ -453,6 +455,10 @@ begin
   end if;
   new.full_name    := nullif(trim(new.full_name), '');
   new.display_name := nullif(regexp_replace(trim(new.display_name), '\s+', ' ', 'g'), '');
+  -- İstemci görünen adı silemez / boşluklarla boşaltamaz (imza boş kalmasın)
+  if from_client and new.display_name is null and old.display_name is not null then
+    raise exception 'Görünen ad boş olamaz' using errcode = '23514';
+  end if;
   return new;
 end;
 $$;
