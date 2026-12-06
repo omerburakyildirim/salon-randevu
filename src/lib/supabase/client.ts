@@ -5,32 +5,30 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from "./env";
 
-let browserClient: SupabaseClient<Database> | undefined;
+type BrowserClient = SupabaseClient<Database>;
 
-function hasValidSupabaseConfig(): boolean {
-  return (
-    typeof SUPABASE_URL === "string" &&
-    (SUPABASE_URL.startsWith("https://") || SUPABASE_URL.startsWith("http://")) &&
-    typeof SUPABASE_ANON_KEY === "string" &&
-    SUPABASE_ANON_KEY.trim().length > 0
-  );
-}
+let browserClient: BrowserClient | undefined;
+
+/**
+ * Sunucu (SSR / prerender) için yer tutucu. Bileşenler render içinde `createClient()` çağırır;
+ * sunucuda gerçek istemci kurulursa Supabase hemen `initialize()` başlatır (saat, depolama okur).
+ * Bu, Cache Components prerender'ını ve anlık-gezinme doğrulamasını layout seviyesinde keser
+ * ("Dropped segment" uyarısı). İstemci yalnızca effect / olay içinde kullanıldığı için sunucuda
+ * hiçbir zaman çağrılmaz; yanlışlıkla çağrılırsa açık hata verir.
+ */
+const serverPlaceholder = new Proxy({} as BrowserClient, {
+  get(_target, prop) {
+    if (prop === "then") return undefined; // await / Promise.resolve güvenli kalsın
+    throw new Error(
+      `Supabase tarayıcı istemcisi sunucuda kullanılamaz ("${String(prop)}"). ` +
+        "Effect veya olay işleyicisi içinde kullanın; sunucuda lib/supabase/server.ts.",
+    );
+  },
+});
 
 /** Tarayıcı tarafı tekil Supabase istemcisi (Auth + Realtime aynı bağlantıyı paylaşır). */
-export function createClient() {
-  if (!hasValidSupabaseConfig()) {
-    // Build/prerender sırasında env eksikse veya geçersizse bile derlemeyi kırmamak için
-    // geçerli bir URL geldiğinde gerçek istemci üretilecek şekilde ele alırız.
-    if (typeof window === "undefined") {
-      return createBrowserClient<Database>(
-        "https://placeholder.supabase.co",
-        SUPABASE_ANON_KEY || "placeholder-anon-key"
-      );
-    }
-  }
-
-  if (!browserClient) {
-    browserClient = createBrowserClient<Database>(SUPABASE_URL, SUPABASE_ANON_KEY);
-  }
+export function createClient(): BrowserClient {
+  if (typeof window === "undefined") return serverPlaceholder;
+  browserClient ??= createBrowserClient<Database>(SUPABASE_URL, SUPABASE_ANON_KEY);
   return browserClient;
 }
