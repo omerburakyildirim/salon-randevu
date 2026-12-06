@@ -20,7 +20,7 @@ create table if not exists public.profiles (
   id          uuid primary key references auth.users (id) on delete cascade,
   salon_id    uuid references public.salons (id) on delete set null,
   full_name   text,
-  role        text not null default 'staff' check (role in ('owner', 'admin', 'staff')),
+  role        text not null default 'staff' check (role in ('admin', 'patron', 'staff')),
   is_active   boolean not null default true,
   created_at  timestamptz not null default now()
 );
@@ -51,7 +51,22 @@ as $$
   select role from public.profiles where id = auth.uid() and is_active
 $$;
 
--- Salon sahibi / yönetici mi? (Personel yönetimi yetkisi)
+-- ---------------------------------------------------------------------
+--  ROLLER — katı hiyerarşi: admin > patron > staff
+--    admin  : sistemin en üst yetkilisi; tüm ayarlar ve tüm kullanıcılar. Hiç kimse (patron dahil)
+--             admin hesabını silemez, pasif yapamaz, rolünü veya şifresini değiştiremez.
+--    patron : ortak takvim + dükkan işleyişi; personel yönetimini görür ama YALNIZCA staff
+--             rolündekileri ekler (otomatik staff), aktif/pasif yapar, şifresini değiştirir.
+--    staff  : ortak takvimi tam kullanır; yönetim ayarları gizli ve RLS ile kapalı.
+--  Rol değişikliği istemciden yapılamaz (profiles'ta yalnızca full_name güncellenebilir);
+--  sadece SQL Editor veya service role ile.
+-- ---------------------------------------------------------------------
+alter table public.profiles drop constraint if exists profiles_role_check;
+update public.profiles set role = 'admin' where role = 'owner';   -- eski 'owner' → 'admin'
+alter table public.profiles
+  add constraint profiles_role_check check (role in ('admin', 'patron', 'staff'));
+
+-- En üst yetkili mi?
 create or replace function public.is_salon_admin()
 returns boolean
 language sql
@@ -59,7 +74,41 @@ stable
 security definer
 set search_path = public
 as $$
-  select coalesce(public.current_role_name() in ('owner', 'admin'), false)
+  select coalesce(public.current_role_name() = 'admin', false)
+$$;
+
+-- Personel yönetimine erişebilir mi? (admin veya patron)
+create or replace function public.is_salon_manager()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(public.current_role_name() in ('admin', 'patron'), false)
+$$;
+
+-- Oturumdaki kullanıcı bu hesabı yönetebilir mi? (kendisi hariç)
+--   admin  → aynı salondaki admin olmayan herkes
+--   patron → aynı salondaki yalnızca staff
+create or replace function public.can_manage_profile(p_profile_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.profiles t
+    where t.id = p_profile_id
+      and t.id <> auth.uid()
+      and t.salon_id = public.current_salon_id()
+      and (
+        (public.current_role_name() = 'admin'  and t.role <> 'admin') or
+        (public.current_role_name() = 'patron' and t.role = 'staff')
+      )
+  )
 $$;
 
 create table if not exists public.staff (
@@ -257,7 +306,7 @@ alter table public.services     enable row level security;
 alter table public.customers    enable row level security;
 alter table public.appointments enable row level security;
 
--- salons: kendi salonunu görür; yalnızca owner/admin adını değiştirir
+-- salons: kendi salonunu görür; yalnızca admin adını değiştirir
 drop policy if exists "salons_select_own" on public.salons;
 create policy "salons_select_own" on public.salons
   for select to authenticated
@@ -266,7 +315,7 @@ create policy "salons_select_own" on public.salons
 drop policy if exists "salons_update_admin" on public.salons;
 create policy "salons_update_admin" on public.salons
   for update to authenticated
-  using (id = public.current_salon_id() and public.current_role_name() in ('owner', 'admin'))
+  using (id = public.current_salon_id() and public.is_salon_admin())
   with check (id = public.current_salon_id());
 
 -- profiles: aynı salondakileri görür; yalnızca kendi adını güncelleyebilir (salon/rol/aktiflik değiştiremez).
@@ -289,26 +338,65 @@ create policy "profiles_update_self" on public.profiles
     and role = public.current_role_name()
   );
 
--- Personel: salondaki herkes görür (ortak takvim, personel seçimi); yalnızca owner/admin ekler/değiştirir/siler
+-- Personel (staff tablosu): salondaki herkes görür (ortak takvim, personel seçimi).
+-- Yazma yalnızca admin/patron; hesaplı personelde hiyerarşi geçerli (can_manage_profile):
+-- patron yalnızca staff rolündeki hesapları, admin admin olmayan herkesi değiştirir.
+-- Kendi personel kaydının ad/rengini herkes (yönetici ise) düzenleyebilir. Hesaplı personel silinmez, pasif yapılır.
 drop policy if exists "staff_salon_all" on public.staff;
+drop policy if exists "staff_write_admin" on public.staff;
 drop policy if exists "staff_select_salon" on public.staff;
 create policy "staff_select_salon" on public.staff
   for select to authenticated
   using (salon_id = public.current_salon_id());
 
-drop policy if exists "staff_write_admin" on public.staff;
-create policy "staff_write_admin" on public.staff
-  for all to authenticated
-  using (salon_id = public.current_salon_id() and public.is_salon_admin())
-  with check (salon_id = public.current_salon_id() and public.is_salon_admin());
+drop policy if exists "staff_insert_manager" on public.staff;
+create policy "staff_insert_manager" on public.staff
+  for insert to authenticated
+  with check (
+    salon_id = public.current_salon_id()
+    and public.is_salon_manager()
+    and (profile_id is null or public.can_manage_profile(profile_id))
+  );
 
--- Ortak takvim: aynı salon_id'ye bağlı tüm AKTİF kullanıcılar (admin + staff) işlem, müşteri ve
--- randevuların tamamını görür, ekler, düzenler (herhangi bir personel adına veya atanmamış)
+drop policy if exists "staff_update_manager" on public.staff;
+create policy "staff_update_manager" on public.staff
+  for update to authenticated
+  using (
+    salon_id = public.current_salon_id()
+    and public.is_salon_manager()
+    and (profile_id is null or profile_id = auth.uid() or public.can_manage_profile(profile_id))
+  )
+  with check (
+    salon_id = public.current_salon_id()
+    and public.is_salon_manager()
+    and (profile_id is null or profile_id = auth.uid() or public.can_manage_profile(profile_id))
+  );
+
+drop policy if exists "staff_delete_manager" on public.staff;
+create policy "staff_delete_manager" on public.staff
+  for delete to authenticated
+  using (salon_id = public.current_salon_id() and public.is_salon_manager() and profile_id is null);
+
+-- İşlem türleri (yönetim ayarı): herkes görür/seçer; yalnızca admin/patron ekler, değiştirir, siler
+drop policy if exists "services_salon_all" on public.services;
+drop policy if exists "services_select_salon" on public.services;
+create policy "services_select_salon" on public.services
+  for select to authenticated
+  using (salon_id = public.current_salon_id());
+
+drop policy if exists "services_write_manager" on public.services;
+create policy "services_write_manager" on public.services
+  for all to authenticated
+  using (salon_id = public.current_salon_id() and public.is_salon_manager())
+  with check (salon_id = public.current_salon_id() and public.is_salon_manager());
+
+-- Ortak takvim: aynı salon_id'ye bağlı tüm AKTİF kullanıcılar (admin, patron, staff) müşteri ve
+-- randevuların tamamını görür, ekler, düzenler (herhangi bir aktif personel adına veya atanmamış)
 do $$
 declare
   t text;
 begin
-  foreach t in array array['services', 'customers', 'appointments'] loop
+  foreach t in array array['customers', 'appointments'] loop
     execute format('drop policy if exists "%1$s_salon_all" on public.%1$I', t);
     execute format(
       'create policy "%1$s_salon_all" on public.%1$I
@@ -355,23 +443,18 @@ $$;
 --  1) Salonu oluşturun ve dönen id'yi not edin:
 --       insert into public.salons (name) values ('Salonumun Adı') returning id;
 --
---  (Personel hesapları sonradan uygulama içinden — Yönetim > Personel — oluşturulur;
---   bunun için sunucuda SUPABASE_SERVICE_ROLE_KEY gerekir. Aşağıdaki 2. adım yalnızca
---   ilk salon sahibi hesabı için gereklidir.)
+--  2) Authentication > Providers > Email altında "Allow new users to sign up"
+--     seçeneğini KAPATIN (herkese açık kayıt yok).
 --
---  2) Dashboard > Authentication > Users > "Add user" ile çalışan hesaplarını
---     (e-posta + şifre, "Auto Confirm User" işaretli) oluşturun.
---     Güvenlik için Authentication > Providers > Email altında
---     "Allow new users to sign up" seçeneğini KAPATIN.
---
---  3) Kullanıcıları salona bağlayın (ilk kullanıcıyı owner yapın):
+--  3) Admin hesabı (sizin hesabınız): Dashboard > Authentication > Users > "Add user"
+--     ("Auto Confirm User" işaretli) ile oluşturup salona bağlayın:
 --       update public.profiles p
---          set salon_id = '<SALON_ID>', role = 'owner', full_name = 'Ad Soyad'
+--          set salon_id = '<SALON_ID>', role = 'admin', full_name = 'Ad Soyad'
 --         from auth.users u
---        where u.id = p.id and u.email = 'patron@ornek.com';
+--        where u.id = p.id and u.email = 'admin@ornek.com';
 --
---       update public.profiles p
---          set salon_id = '<SALON_ID>'
---         from auth.users u
---        where u.id = p.id and u.email in ('calisan1@ornek.com', 'calisan2@ornek.com');
+--  4) Patron ve personel hesapları — e-posta onayı olmadan, tek komutla:
+--       npm run seed:accounts          (scripts/seed-accounts.mjs, .env.local'deki
+--                                       SUPABASE_SERVICE_ROLE_KEY ile çalışır)
+--     Sonraki personeller uygulama içinden eklenir: Yönetim > Personel ekle.
 -- =====================================================================

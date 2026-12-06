@@ -91,13 +91,21 @@ Fazlar halinde ilerle. Her faz sonunda `npm run build` hatasız geçmeli, kısa 
 - Tipler: `src/lib/database.types.ts` (şemayla senkron tut; şema değişirse ikisini birlikte güncelle).
 - Ortam değişkenleri: `.env.local` → `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (örnek: `.env.example`).
   Sunucuya özel: `SUPABASE_SERVICE_ROLE_KEY` (yalnızca `src/lib/supabase/admin.ts` → Server Action; asla `NEXT_PUBLIC_` değil).
-- **Ortak takvim + roller:** tüm aktif kullanıcılar (owner/admin/staff) aynı salonun tüm randevularını görür, ekler,
-  düzenler; herhangi bir aktif personel adına veya "Atanmamış" kayıt açabilir. `appointments.created_by` DB tetikleyicisiyle
-  dolar (yalnızca kayıt amaçlı, görünümü etkilemez). **Personel yönetimi yalnızca owner/admin** (`useSalon().isAdmin`;
-  RLS: `staff` tablosuna yazma `is_salon_admin()`). Hesap oluşturma / Pasif-Aktif / şifre: `src/app/(app)/yonetim/actions.ts`
-  (her eylem önce `requireAdmin()`, sonra service role). Pasif = `profiles.is_active=false` (RLS anında kapanır:
-  `current_salon_id()` NULL döner) + Auth ban (giriş / oturum yenileme engellenir) + `staff.is_active=false` (seçim
-  listesinden gizlenir); randevular silinmez. Herkese açık kayıt (sign-up) Supabase'de kapalı kalır.
+- **Roller — katı hiyerarşi `admin` > `patron` > `staff`** (kurallar tek yerde: `src/lib/roles.ts` + DB `can_manage_profile()`):
+  - `admin`: en üst yetkili; tüm ayarlar ve kullanıcılar. **Hiç kimse** (patron dahil) admin hesabını silemez, pasif
+    yapamaz, rolünü/şifresini değiştiremez. Rol değişikliği istemciden yapılamaz (profiles'ta yalnızca `full_name` güncellenir).
+  - `patron`: ortak takvim + Personel / İşlemler / Yedek ekranları; ama **yalnızca `staff`** hesaplarını aktif/pasif yapar,
+    şifresini değiştirir. Uygulamadan eklenen her yeni hesap **daima `staff`** olur (admin/patron oluşturulamaz).
+  - `staff`: ortak takvimi tam kullanır; yönetim ayarları gizli (`useSalon().isManager`) ve RLS'te kapalı
+    (`staff` / `services` yazma `is_salon_manager()`, `salons` güncelleme `is_salon_admin()`).
+- **Ortak takvim:** tüm aktif kullanıcılar müşteri ve randevuların tamamını görür, ekler, düzenler; herhangi bir aktif
+  personel adına veya "Atanmamış". `appointments.created_by` DB tetikleyicisiyle dolar (yalnızca kayıt amaçlı).
+- Hesap oluşturma / Pasif-Aktif / şifre: `src/app/(app)/yonetim/actions.ts` (önce `requireManager()`, hesaplı hedefte
+  `checkTarget()` hiyerarşisi, sonra service role; `email_confirm: true`). Pasif = `profiles.is_active=false` (RLS anında
+  kapanır: `current_salon_id()` NULL) + Auth ban + `staff.is_active=false` (seçim listesinden gizlenir); randevular silinmez.
+  Hesaplı personel silinmez, pasif yapılır. Herkese açık kayıt (sign-up) Supabase'de kapalı kalır.
+- İlk hesap kurulumu (patron + personel, onaysız): `npm run seed:accounts` (`scripts/seed-accounts.mjs`, idempotent,
+  admin hesabına dokunmaz; `--reset-passwords` ile şifreleri yeniler).
 - `next.config.ts` içinde `cacheComponents: true` açık: sunucuda `cookies()` gibi dinamik API'ler `<Suspense>` içinde kullanılmalı.
   Uygulama ekranları ağırlıklı olarak istemci bileşenidir (realtime).
 - Prerender sırasında `new Date()` / `Date.now()` render içinde okunamaz (build hatası): "bugün" değerini

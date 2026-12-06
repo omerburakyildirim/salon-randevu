@@ -2,7 +2,8 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
-import type { Staff } from "@/lib/database.types";
+import type { ProfileRole, Staff } from "@/lib/database.types";
+import { canManageRole } from "@/lib/roles";
 
 export type ActionResult<T = null> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -16,8 +17,11 @@ const BAN_FOREVER = "876000h";
 
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
 
-/** Çağıran kullanıcı aktif bir salon sahibi/yöneticisi mi? (Her eylemin ilk adımı) */
-async function requireAdmin() {
+/**
+ * Her eylemin ilk adımı: çağıran aktif bir admin veya patron mu?
+ * (staff için personel yönetimi tamamen kapalı.)
+ */
+async function requireManager() {
   const supabase = await createClient();
   const { data: auth } = await supabase.auth.getUser();
   if (!auth.user) return fail("Oturum bulunamadı. Yeniden giriş yapın.");
@@ -28,10 +32,36 @@ async function requireAdmin() {
     .eq("id", auth.user.id)
     .maybeSingle();
   if (!profile?.salon_id || !profile.is_active) return fail("Bu işlem için yetkiniz yok.");
-  if (profile.role !== "owner" && profile.role !== "admin") {
-    return fail("Personel yönetimi yalnızca salon yöneticisine açıktır.");
+  if (profile.role !== "admin" && profile.role !== "patron") {
+    return fail("Personel yönetimi yalnızca admin ve patron içindir.");
   }
-  return { ok: true as const, userId: auth.user.id, salonId: profile.salon_id, supabase };
+  return {
+    ok: true as const,
+    userId: auth.user.id,
+    role: profile.role as ProfileRole,
+    salonId: profile.salon_id,
+    supabase,
+  };
+}
+
+type Ctx = Extract<Awaited<ReturnType<typeof requireManager>>, { ok: true }>;
+type AdminClient = NonNullable<ReturnType<typeof createAdminClient>>;
+
+/**
+ * Hesaplı bir personeli (pasif/aktif, şifre) değiştirmeye izin var mı?
+ * Admin hesabına kimse dokunamaz; patron yalnızca staff rolündekileri yönetir; kimse kendini pasif yapamaz.
+ */
+async function checkTarget(ctx: Ctx, admin: AdminClient, profileId: string) {
+  if (profileId === ctx.userId) return fail("Kendi hesabınızda bu işlemi yapamazsınız.");
+  const { data: target } = await admin
+    .from("profiles")
+    .select("role, salon_id")
+    .eq("id", profileId)
+    .maybeSingle();
+  if (!target || target.salon_id !== ctx.salonId) return fail("Hesap bulunamadı.");
+  if (target.role === "admin") return fail("Admin hesabı değiştirilemez.");
+  if (!canManageRole(ctx.role, target.role)) return fail("Bu hesabı yalnızca admin yönetebilir.");
+  return null;
 }
 
 function translateAuthError(message: string) {
@@ -45,7 +75,8 @@ function translateAuthError(message: string) {
 }
 
 /**
- * Yeni eleman: Auth kullanıcısı (e-posta onayı beklemeden aktif) + salona bağlı profil + takvim personeli.
+ * Yeni eleman (admin veya patron): Auth kullanıcısı e-posta onayı beklemeden aktif (`email_confirm: true`),
+ * rolü HER ZAMAN `staff`, salona bağlı profil + takvim personeli.
  * `existingStaffId` verilirse hesapsız mevcut personele giriş hesabı bağlanır.
  */
 export async function createStaffAccount(input: {
@@ -55,7 +86,7 @@ export async function createStaffAccount(input: {
   color: string;
   existingStaffId?: string | null;
 }): Promise<ActionResult<Staff>> {
-  const ctx = await requireAdmin();
+  const ctx = await requireManager();
   if (!ctx.ok) return ctx;
 
   const fullName = input.fullName.trim();
@@ -97,7 +128,7 @@ export async function createStaffAccount(input: {
     return fail(message);
   };
 
-  // Profil tetikleyiciyle oluşur; yine de salon/rol/aktiflik kesin olsun
+  // Profil tetikleyiciyle oluşur; salon / rol (daima staff) / aktiflik kesinleştirilir
   const { error: profileErr } = await admin
     .from("profiles")
     .upsert({ id: userId, salon_id: ctx.salonId, full_name: fullName, role: "staff", is_active: true });
@@ -142,19 +173,17 @@ export async function createStaffAccount(input: {
  * yeni randevuda seçilemez; geçmiş randevular olduğu gibi kalır.
  */
 export async function setStaffActive(staffId: string, active: boolean): Promise<ActionResult<Staff>> {
-  const ctx = await requireAdmin();
+  const ctx = await requireManager();
   if (!ctx.ok) return ctx;
 
   const { data: staff } = await ctx.supabase.from("staff").select("*").eq("id", staffId).maybeSingle();
   if (!staff) return fail("Personel bulunamadı.");
 
   if (staff.profile_id) {
-    if (staff.profile_id === ctx.userId) return fail("Kendi hesabınızı pasif yapamazsınız.");
     const admin = createAdminClient();
     if (!admin) return fail(NO_SERVICE_KEY);
-
-    const { data: target } = await admin.from("profiles").select("role").eq("id", staff.profile_id).maybeSingle();
-    if (target?.role === "owner") return fail("Salon sahibinin hesabı pasif yapılamaz.");
+    const denied = await checkTarget(ctx, admin, staff.profile_id);
+    if (denied) return denied;
 
     // Önce veri erişimi (RLS) — sonra oturum yenileme / giriş
     const { error: profileErr } = await admin
@@ -182,9 +211,9 @@ export async function setStaffActive(staffId: string, active: boolean): Promise<
   return { ok: true, data };
 }
 
-/** Elemanın şifresini yönetici değiştirir. */
+/** Elemanın şifresini değiştirir (admin: admin olmayan herkes; patron: yalnızca staff). */
 export async function updateStaffPassword(staffId: string, password: string): Promise<ActionResult> {
-  const ctx = await requireAdmin();
+  const ctx = await requireManager();
   if (!ctx.ok) return ctx;
   if (password.length < MIN_PASSWORD) return fail(`Şifre en az ${MIN_PASSWORD} karakter olmalı.`);
 
@@ -193,16 +222,22 @@ export async function updateStaffPassword(staffId: string, password: string): Pr
 
   const admin = createAdminClient();
   if (!admin) return fail(NO_SERVICE_KEY);
+  const denied = await checkTarget(ctx, admin, staff.profile_id);
+  if (denied) return denied;
+
   const { error } = await admin.auth.admin.updateUserById(staff.profile_id, { password });
   if (error) return fail(translateAuthError(error.message));
   return { ok: true, data: null };
 }
 
-/** Personel çekmecesinde gösterilecek hesap bilgisi (e-posta yalnızca Auth'ta tutulur). */
+/**
+ * Personel çekmecesindeki hesap bilgisi (e-posta yalnızca Auth'ta tutulur).
+ * Yalnızca yönetebildiği hesaplar ve kendisi için döner.
+ */
 export async function getStaffAccount(
   staffId: string,
 ): Promise<ActionResult<{ email: string | null; lastSignInAt: string | null } | null>> {
-  const ctx = await requireAdmin();
+  const ctx = await requireManager();
   if (!ctx.ok) return ctx;
 
   const { data: staff } = await ctx.supabase.from("staff").select("profile_id").eq("id", staffId).maybeSingle();
@@ -210,6 +245,10 @@ export async function getStaffAccount(
 
   const admin = createAdminClient();
   if (!admin) return fail(NO_SERVICE_KEY);
+  if (staff.profile_id !== ctx.userId) {
+    const denied = await checkTarget(ctx, admin, staff.profile_id);
+    if (denied) return { ok: true, data: { email: null, lastSignInAt: null } };
+  }
   const { data, error } = await admin.auth.admin.getUserById(staff.profile_id);
   if (error) return fail(error.message);
   return { ok: true, data: { email: data.user.email ?? null, lastSignInAt: data.user.last_sign_in_at ?? null } };

@@ -1,7 +1,18 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, Eye, EyeOff, KeyRound, Loader2, Mail, Pipette, Power, Trash2, UserRoundCheck } from "lucide-react";
+import {
+  Check,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  Mail,
+  Pipette,
+  Power,
+  Trash2,
+  UserRoundCheck,
+} from "lucide-react";
 import { toast } from "sonner";
 import {
   createStaffAccount,
@@ -19,6 +30,7 @@ import { createClient } from "@/lib/supabase/client";
 import { nextStaffColor, STAFF_COLORS, withAlpha } from "@/lib/colors";
 import type { Staff } from "@/lib/database.types";
 import { formatTr } from "@/lib/dates";
+import { canManageRole, ROLE_LABEL } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 
 const MIN_PASSWORD = 6;
@@ -41,23 +53,42 @@ export function StaffSheet({
   staff: Staff | null;
 }) {
   const supabase = createClient();
-  const { staff: allStaff, profile, upsertStaffLocal, removeStaffLocal } = useSalon();
+  const {
+    staff: allStaff,
+    profile,
+    memberRoles,
+    setMemberRole,
+    upsertStaffLocal,
+    removeStaffLocal,
+  } = useSalon();
   const isEdit = staff !== null;
   const hasAccount = Boolean(staff?.profile_id);
   const isSelf = Boolean(staff?.profile_id && staff.profile_id === profile?.id);
+  const targetRole = staff?.profile_id
+    ? (memberRoles[staff.profile_id] ?? "staff")
+    : null;
+  // Hiyerarşi: admin → admin olmayan herkes; patron → yalnızca staff; kimse kendini / admin hesabını yönetemez
+  const canManageAccount =
+    hasAccount && !isSelf && canManageRole(profile?.role, targetRole);
 
   const [name, setName] = useState(staff?.name ?? "");
-  const [color, setColor] = useState(staff?.color_hex ?? nextStaffColor(allStaff.map((s) => s.color_hex)));
+  const [color, setColor] = useState(
+    staff?.color_hex ?? nextStaffColor(allStaff.map((s) => s.color_hex)),
+  );
   const [withAccount, setWithAccount] = useState(!isEdit);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [account, setAccount] = useState<Account | null | undefined>(hasAccount ? undefined : null);
+  const [account, setAccount] = useState<Account | null | undefined>(
+    hasAccount ? undefined : null,
+  );
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState<"password" | "active" | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const isCustomColor = !STAFF_COLORS.some((c) => c.toUpperCase() === color.toUpperCase());
+  const isCustomColor = !STAFF_COLORS.some(
+    (c) => c.toUpperCase() === color.toUpperCase(),
+  );
 
   // Hesaplı personelin e-postası (yalnızca Auth'ta tutulur → sunucudan)
   useEffect(() => {
@@ -65,7 +96,8 @@ export function StaffSheet({
     let cancelled = false;
     void getStaffAccount(staff.id).then((res) => {
       if (cancelled) return;
-      if (!res.ok) toast.error("Hesap bilgisi alınamadı", { description: res.error });
+      if (!res.ok)
+        toast.error("Hesap bilgisi alınamadı", { description: res.error });
       setAccount(res.ok ? res.data : null);
     });
     return () => {
@@ -73,7 +105,8 @@ export function StaffSheet({
     };
   }, [staff]);
 
-  const accountFormValid = email.trim().length > 3 && password.length >= MIN_PASSWORD;
+  const accountFormValid =
+    email.trim().length > 3 && password.length >= MIN_PASSWORD;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -102,8 +135,11 @@ export function StaffSheet({
         toast.error("Hesap oluşturulamadı", { description: res.error });
         return;
       }
+      if (res.data.profile_id) setMemberRole(res.data.profile_id, "staff");
       upsertStaffLocal(res.data);
-      toast.success(`${trimmed} eklendi`, { description: `${email.trim().toLowerCase()} ile giriş yapabilir` });
+      toast.success(`${trimmed} eklendi`, {
+        description: `${email.trim().toLowerCase()} ile giriş yapabilir`,
+      });
       onOpenChange(false);
       return;
     }
@@ -121,7 +157,8 @@ export function StaffSheet({
           .insert({
             name: trimmed,
             color_hex: color.toUpperCase(),
-            sort_order: allStaff.reduce((m, s) => Math.max(m, s.sort_order), -1) + 1,
+            sort_order:
+              allStaff.reduce((m, s) => Math.max(m, s.sort_order), -1) + 1,
           })
           .select()
           .single();
@@ -148,7 +185,9 @@ export function StaffSheet({
       return;
     }
     setPassword("");
-    toast.success("Şifre güncellendi", { description: `${staff.name} yeni şifreyle giriş yapabilir` });
+    toast.success("Şifre güncellendi", {
+      description: `${staff.name} yeni şifreyle giriş yapabilir`,
+    });
   }
 
   async function toggleActive() {
@@ -161,7 +200,11 @@ export function StaffSheet({
       return;
     }
     upsertStaffLocal(res.data);
-    toast.success(res.data.is_active ? `${staff.name} aktif` : `${staff.name} pasif yapıldı`);
+    toast.success(
+      res.data.is_active
+        ? `${staff.name} aktif`
+        : `${staff.name} pasif yapıldı`,
+    );
     onOpenChange(false);
   }
 
@@ -201,7 +244,11 @@ export function StaffSheet({
         aria-label={showPassword ? "Şifreyi gizle" : "Şifreyi göster"}
         className="absolute top-1/2 right-1 grid size-12 -translate-y-1/2 place-items-center rounded-xl text-muted-foreground active:bg-muted"
       >
-        {showPassword ? <EyeOff className="size-5" /> : <Eye className="size-5" />}
+        {showPassword ? (
+          <EyeOff className="size-5" />
+        ) : (
+          <Eye className="size-5" />
+        )}
       </button>
     </div>
   );
@@ -211,7 +258,13 @@ export function StaffSheet({
       open={open}
       onOpenChange={onOpenChange}
       title={isEdit ? staff.name : "Yeni personel"}
-      description={isEdit ? (staff.is_active ? "Aktif" : "Pasif — giriş yapamaz") : "Takvimde bu renkle görünecek"}
+      description={
+        isEdit
+          ? staff.is_active
+            ? "Aktif"
+            : "Pasif — giriş yapamaz"
+          : "Takvimde bu renkle görünecek"
+      }
       className="data-[swipe-axis=y]:[--drawer-content-max-height:calc(100dvh-2.5rem)]"
       footer={
         <div className="flex gap-3">
@@ -221,7 +274,10 @@ export function StaffSheet({
               variant="destructive"
               onClick={onDelete}
               disabled={saving}
-              className={cn("h-14 rounded-2xl text-base", confirmDelete ? "flex-1" : "w-14 px-0")}
+              className={cn(
+                "h-14 rounded-2xl text-base",
+                confirmDelete ? "flex-1" : "w-14 px-0",
+              )}
               aria-label="Personeli sil"
             >
               <Trash2 className="size-5" />
@@ -237,7 +293,11 @@ export function StaffSheet({
             {saving ? (
               <Loader2 className="size-5 animate-spin" />
             ) : withAccount && !hasAccount ? (
-              isEdit ? "Hesabı oluştur ve kaydet" : "Personeli ve hesabı oluştur"
+              isEdit ? (
+                "Hesabı oluştur ve kaydet"
+              ) : (
+                "Personeli ve hesabı oluştur"
+              )
             ) : (
               "Kaydet"
             )}
@@ -245,11 +305,19 @@ export function StaffSheet({
         </div>
       }
     >
-      <form id="staff-form" noValidate onSubmit={onSubmit} className="space-y-6">
+      <form
+        id="staff-form"
+        noValidate
+        onSubmit={onSubmit}
+        className="space-y-6"
+      >
         {/* Önizleme */}
         <div
           className="flex items-center gap-3 rounded-2xl border p-4 transition-colors"
-          style={{ borderColor: withAlpha(color, 0.5), backgroundColor: withAlpha(color, 0.1) }}
+          style={{
+            borderColor: withAlpha(color, 0.5),
+            backgroundColor: withAlpha(color, 0.1),
+          }}
         >
           <span
             className="grid size-11 place-items-center rounded-full text-lg font-semibold text-[#0F0F11]"
@@ -258,7 +326,9 @@ export function StaffSheet({
             {(name.trim()[0] ?? "?").toLocaleUpperCase("tr")}
           </span>
           <div className="min-w-0">
-            <p className="truncate font-semibold">{name.trim() || "Ad Soyad"}</p>
+            <p className="truncate font-semibold">
+              {name.trim() || "Ad Soyad"}
+            </p>
             <p className="text-sm text-muted-foreground">Takvim önizlemesi</p>
           </div>
         </div>
@@ -292,23 +362,32 @@ export function StaffSheet({
                   onClick={() => setColor(c)}
                   className={cn(
                     "grid aspect-square place-items-center rounded-full transition-transform active:scale-90",
-                    selected && "ring-2 ring-foreground ring-offset-2 ring-offset-card",
+                    selected &&
+                      "ring-2 ring-foreground ring-offset-2 ring-offset-card",
                   )}
                   style={{ backgroundColor: c }}
                 >
-                  {selected && <Check className="size-5 text-[#0F0F11]" strokeWidth={3} />}
+                  {selected && (
+                    <Check className="size-5 text-[#0F0F11]" strokeWidth={3} />
+                  )}
                 </button>
               );
             })}
             <label
               className={cn(
                 "relative grid aspect-square cursor-pointer place-items-center rounded-full border border-dashed border-muted-foreground/50",
-                isCustomColor && "border-solid ring-2 ring-foreground ring-offset-2 ring-offset-card",
+                isCustomColor &&
+                  "border-solid ring-2 ring-foreground ring-offset-2 ring-offset-card",
               )}
               style={isCustomColor ? { backgroundColor: color } : undefined}
               aria-label="Özel renk seç"
             >
-              <Pipette className={cn("size-5", isCustomColor ? "text-[#0F0F11]" : "text-muted-foreground")} />
+              <Pipette
+                className={cn(
+                  "size-5",
+                  isCustomColor ? "text-[#0F0F11]" : "text-muted-foreground",
+                )}
+              />
               <input
                 type="color"
                 value={color}
@@ -326,7 +405,9 @@ export function StaffSheet({
               <div className="flex items-center gap-3">
                 <UserRoundCheck className="size-5 shrink-0 text-gold" />
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium">Giriş hesabı</p>
+                  <p className="font-medium">
+                    Giriş hesabı{targetRole && ` · ${ROLE_LABEL[targetRole]}`}
+                  </p>
                   <p className="truncate text-sm text-muted-foreground">
                     {account === undefined
                       ? "Yükleniyor…"
@@ -336,32 +417,47 @@ export function StaffSheet({
               </div>
               {account?.lastSignInAt && (
                 <p className="text-xs text-muted-foreground">
-                  Son giriş: {formatTr(new Date(account.lastSignInAt), "d MMMM yyyy HH:mm")}
+                  Son giriş:{" "}
+                  {formatTr(
+                    new Date(account.lastSignInAt),
+                    "d MMMM yyyy HH:mm",
+                  )}
                 </p>
               )}
-              <div className="space-y-2 pt-1">
-                {passwordInput("Yeni şifre")}
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy !== null || password.length < MIN_PASSWORD}
-                  onClick={changePassword}
-                  className="h-12 w-full rounded-2xl text-base"
-                >
-                  {busy === "password" ? <Loader2 className="size-5 animate-spin" /> : "Şifreyi güncelle"}
-                </Button>
-              </div>
+              {canManageAccount && (
+                <div className="space-y-2 pt-1">
+                  {passwordInput("Yeni şifre")}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy !== null || password.length < MIN_PASSWORD}
+                    onClick={changePassword}
+                    className="h-12 w-full rounded-2xl text-base"
+                  >
+                    {busy === "password" ? (
+                      <Loader2 className="size-5 animate-spin" />
+                    ) : (
+                      "Şifreyi güncelle"
+                    )}
+                  </Button>
+                </div>
+              )}
             </>
           ) : (
             <>
               <label className="flex items-center justify-between gap-4">
                 <div>
-                  <p className="font-medium">{isEdit ? "Giriş hesabı aç" : "Giriş hesabı oluştur"}</p>
+                  <p className="font-medium">
+                    {isEdit ? "Giriş hesabı aç" : "Giriş hesabı oluştur"}
+                  </p>
                   <p className="text-sm text-muted-foreground">
                     Kendi telefonundan giriş yapıp ortak takvimi kullanır
                   </p>
                 </div>
-                <Switch checked={withAccount} onCheckedChange={setWithAccount} />
+                <Switch
+                  checked={withAccount}
+                  onCheckedChange={setWithAccount}
+                />
               </label>
               {withAccount && (
                 <div className="space-y-2">
@@ -383,7 +479,8 @@ export function StaffSheet({
                   </div>
                   {passwordInput(`Şifre (en az ${MIN_PASSWORD} karakter)`)}
                   <p className="px-1 text-xs text-muted-foreground">
-                    E-posta onayı gerekmez; hesap hemen aktif olur. Şifreyi elemana kendiniz iletin.
+                    E-posta onayı gerekmez; hesap hemen aktif olur. Şifreyi
+                    elemana kendiniz iletin.
                   </p>
                 </div>
               )}
@@ -392,7 +489,7 @@ export function StaffSheet({
         </section>
 
         {/* PASİF / AKTİF */}
-        {isEdit && !isSelf && (
+        {isEdit && (hasAccount ? canManageAccount : true) && (
           <section className="space-y-2">
             <Button
               type="button"
@@ -401,14 +498,17 @@ export function StaffSheet({
               onClick={toggleActive}
               className={cn(
                 "h-14 w-full rounded-2xl text-base font-semibold",
-                staff.is_active ? "border-destructive/50 text-destructive" : "border-emerald-500/50 text-emerald-400",
+                staff.is_active
+                  ? "border-destructive/50 text-destructive"
+                  : "border-emerald-500/50 text-emerald-400",
               )}
             >
               {busy === "active" ? (
                 <Loader2 className="size-5 animate-spin" />
               ) : (
                 <>
-                  <Power className="size-5" /> {staff.is_active ? "Pasif yap" : "Aktif yap"}
+                  <Power className="size-5" />{" "}
+                  {staff.is_active ? "Pasif yap" : "Aktif yap"}
                 </>
               )}
             </Button>

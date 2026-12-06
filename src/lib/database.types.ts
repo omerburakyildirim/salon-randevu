@@ -2,7 +2,8 @@
 // (İstenirse `npx supabase gen types typescript` çıktısıyla değiştirilebilir.)
 
 export type AppointmentStatus = "scheduled" | "completed" | "cancelled";
-export type ProfileRole = "owner" | "admin" | "staff";
+/** admin > patron > staff (bkz. src/lib/roles.ts) */
+export type ProfileRole = "admin" | "patron" | "staff";
 
 type Table<Row, Required extends keyof Row> = {
   Row: Row;
@@ -88,6 +89,8 @@ export type Database = {
     Functions: {
       current_salon_id: { Args: Record<string, never>; Returns: string | null };
       is_salon_admin: { Args: Record<string, never>; Returns: boolean };
+      is_salon_manager: { Args: Record<string, never>; Returns: boolean };
+      can_manage_profile: { Args: { p_profile_id: string }; Returns: boolean };
       find_appointment_conflicts: {
         Args: {
           p_staff_id: string;

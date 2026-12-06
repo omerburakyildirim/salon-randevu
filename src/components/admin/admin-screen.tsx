@@ -1,34 +1,64 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { ChevronRight, Clock, KeyRound, Loader2, LogOut, Plus, Scissors, Users } from "lucide-react";
+import {
+  ChevronRight,
+  Clock,
+  KeyRound,
+  Loader2,
+  Lock,
+  LogOut,
+  Plus,
+  Scissors,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
 import { toast } from "sonner";
 import { setStaffActive } from "@/app/(app)/yonetim/actions";
 import { useSalon } from "@/components/app/salon-provider";
 import { EmptyState } from "@/components/common/empty-state";
 import { PageHeader } from "@/components/common/page-header";
 import { Button } from "@/components/ui/button";
-import type { Service, Staff } from "@/lib/database.types";
+import type { ProfileRole, Service, Staff } from "@/lib/database.types";
 import { formatDuration, formatMoney } from "@/lib/format";
 import { withAlpha } from "@/lib/colors";
+import { canManageRole, ROLE_LABEL } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import { BackupCard } from "./backup-card";
 import { ServiceSheet } from "./service-sheet";
 import { StaffSheet } from "./staff-sheet";
 
-const ROLE_LABEL = { owner: "Salon sahibi", admin: "Yönetici", staff: "Çalışan" } as const;
-
 type SheetState<T> = { open: boolean; item: T | null; key: number };
 
 export function AdminScreen() {
-  const { salon, profile, isAdmin, userEmail, staff, services, signOut, upsertStaffLocal } = useSalon();
-  const [staffSheet, setStaffSheet] = useState<SheetState<Staff>>({ open: false, item: null, key: 0 });
-  const [serviceSheet, setServiceSheet] = useState<SheetState<Service>>({ open: false, item: null, key: 0 });
+  const {
+    salon,
+    profile,
+    isManager,
+    memberRoles,
+    userEmail,
+    staff,
+    services,
+    signOut,
+    upsertStaffLocal,
+  } = useSalon();
+  const [staffSheet, setStaffSheet] = useState<SheetState<Staff>>({
+    open: false,
+    item: null,
+    key: 0,
+  });
+  const [serviceSheet, setServiceSheet] = useState<SheetState<Service>>({
+    open: false,
+    item: null,
+    key: 0,
+  });
   const [signingOut, setSigningOut] = useState(false);
 
   // key artırılarak form her açılışta temiz/seçili kayıtla başlar
-  const openStaff = (item: Staff | null) => setStaffSheet((s) => ({ open: true, item, key: s.key + 1 }));
-  const openService = (item: Service | null) => setServiceSheet((s) => ({ open: true, item, key: s.key + 1 }));
+  const openStaff = (item: Staff | null) =>
+    setStaffSheet((s) => ({ open: true, item, key: s.key + 1 }));
+  const openService = (item: Service | null) =>
+    setServiceSheet((s) => ({ open: true, item, key: s.key + 1 }));
 
   const displayName = profile?.full_name || userEmail || "Kullanıcı";
 
@@ -44,7 +74,9 @@ export function AdminScreen() {
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate font-semibold">{displayName}</p>
-            <p className="truncate text-sm text-muted-foreground">{userEmail}</p>
+            <p className="truncate text-sm text-muted-foreground">
+              {userEmail}
+            </p>
           </div>
           {profile && (
             <span className="shrink-0 rounded-full border border-gold/40 px-3 py-1 text-xs font-medium text-gold">
@@ -53,8 +85,8 @@ export function AdminScreen() {
           )}
         </section>
 
-        {/* Personel yönetimi — yalnızca salon sahibi / yönetici */}
-        {isAdmin && (
+        {/* Personel yönetimi — yalnızca admin ve patron (staff için gizli; RLS + Server Action da engeller) */}
+        {isManager && (
           <Section
             title="Personel"
             count={staff.length}
@@ -73,7 +105,23 @@ export function AdminScreen() {
                   <StaffRow
                     key={s.id}
                     staff={s}
-                    isSelf={Boolean(s.profile_id && s.profile_id === profile?.id)}
+                    isSelf={Boolean(
+                      s.profile_id && s.profile_id === profile?.id,
+                    )}
+                    role={
+                      s.profile_id
+                        ? (memberRoles[s.profile_id] ?? "staff")
+                        : null
+                    }
+                    canManage={
+                      s.profile_id
+                        ? s.profile_id !== profile?.id &&
+                          canManageRole(
+                            profile?.role,
+                            memberRoles[s.profile_id] ?? "staff",
+                          )
+                        : true
+                    }
                     onOpen={() => openStaff(s)}
                     onChanged={upsertStaffLocal}
                   />
@@ -83,42 +131,54 @@ export function AdminScreen() {
           </Section>
         )}
 
-        {/* İşlemler */}
-        <Section
-          title="İşlemler"
-          count={services.length}
-          onAdd={() => openService(null)}
-          addLabel="İşlem ekle"
-        >
-          {services.length === 0 ? (
-            <EmptyState
-              icon={Scissors}
-              title="Henüz işlem yok"
-              description="Saç kesimi, boya, fön… Süre ve fiyatları randevuda otomatik dolsun."
-            />
-          ) : (
-            <List>
-              {services.map((s) => (
-                <Row key={s.id} onClick={() => openService(s)}>
-                  <span className="grid size-10 shrink-0 place-items-center rounded-full bg-surface-2 text-gold">
-                    <Scissors className="size-5" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-base font-medium">{s.name}</span>
-                    <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                      <Clock className="size-3.5" />
-                      {formatDuration(s.default_duration_min)}
-                      <span aria-hidden>·</span>
-                      {formatMoney(Number(s.default_price))}
-                    </span>
-                  </span>
-                </Row>
-              ))}
-            </List>
-          )}
-        </Section>
+        {/* İşlemler + yedek — yönetim ayarları (admin ve patron) */}
+        {isManager ? (
+          <>
+            <Section
+              title="İşlemler"
+              count={services.length}
+              onAdd={() => openService(null)}
+              addLabel="İşlem ekle"
+            >
+              {services.length === 0 ? (
+                <EmptyState
+                  icon={Scissors}
+                  title="Henüz işlem yok"
+                  description="Saç kesimi, boya, fön… Süre ve fiyatları randevuda otomatik dolsun."
+                />
+              ) : (
+                <List>
+                  {services.map((s) => (
+                    <Row key={s.id} onClick={() => openService(s)}>
+                      <span className="grid size-10 shrink-0 place-items-center rounded-full bg-surface-2 text-gold">
+                        <Scissors className="size-5" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-base font-medium">
+                          {s.name}
+                        </span>
+                        <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                          <Clock className="size-3.5" />
+                          {formatDuration(s.default_duration_min)}
+                          <span aria-hidden>·</span>
+                          {formatMoney(Number(s.default_price))}
+                        </span>
+                      </span>
+                    </Row>
+                  ))}
+                </List>
+              )}
+            </Section>
 
-        <BackupCard />
+            <BackupCard />
+          </>
+        ) : (
+          <p className="flex items-start gap-3 rounded-3xl border border-border bg-card p-4 text-sm text-muted-foreground">
+            <ShieldCheck className="mt-0.5 size-5 shrink-0 text-gold" />
+            Ortak takvimi tam yetkiyle kullanabilirsiniz. Personel ve salon
+            ayarları yalnızca admin ve patron içindir.
+          </p>
+        )}
 
         <Button
           variant="outline"
@@ -133,7 +193,7 @@ export function AdminScreen() {
         </Button>
       </div>
 
-      {isAdmin && (
+      {isManager && (
         <StaffSheet
           key={`staff-${staffSheet.key}`}
           open={staffSheet.open}
@@ -141,12 +201,14 @@ export function AdminScreen() {
           staff={staffSheet.item}
         />
       )}
-      <ServiceSheet
-        key={`service-${serviceSheet.key}`}
-        open={serviceSheet.open}
-        onOpenChange={(open) => setServiceSheet((s) => ({ ...s, open }))}
-        service={serviceSheet.item}
-      />
+      {isManager && (
+        <ServiceSheet
+          key={`service-${serviceSheet.key}`}
+          open={serviceSheet.open}
+          onOpenChange={(open) => setServiceSheet((s) => ({ ...s, open }))}
+          service={serviceSheet.item}
+        />
+      )}
     </>
   );
 }
@@ -185,7 +247,9 @@ function Section({
 
 function List({ children }: { children: ReactNode }) {
   return (
-    <ul className="divide-y divide-border overflow-hidden rounded-3xl border border-border bg-card">{children}</ul>
+    <ul className="divide-y divide-border overflow-hidden rounded-3xl border border-border bg-card">
+      {children}
+    </ul>
   );
 }
 
@@ -219,11 +283,17 @@ function Row({
 function StaffRow({
   staff: s,
   isSelf,
+  role,
+  canManage,
   onOpen,
   onChanged,
 }: {
   staff: Staff;
   isSelf: boolean;
+  /** Bağlı hesabın rolü (hesapsızsa null) */
+  role: ProfileRole | null;
+  /** Oturumdaki kullanıcı bu personeli yönetebilir mi (hiyerarşi) */
+  canManage: boolean;
   onOpen: () => void;
   onChanged: (row: Staff) => void;
 }) {
@@ -238,13 +308,16 @@ function StaffRow({
       return;
     }
     onChanged(res.data);
-    toast.success(res.data.is_active ? `${s.name} aktif` : `${s.name} pasif yapıldı`, {
-      description: res.data.is_active
-        ? undefined
-        : s.profile_id
-          ? "Girişi kapatıldı; geçmiş randevuları duruyor."
-          : "Yeni randevularda seçilemez; geçmiş randevuları duruyor.",
-    });
+    toast.success(
+      res.data.is_active ? `${s.name} aktif` : `${s.name} pasif yapıldı`,
+      {
+        description: res.data.is_active
+          ? undefined
+          : s.profile_id
+            ? "Girişi kapatıldı; geçmiş randevuları duruyor."
+            : "Yeni randevularda seçilemez; geçmiş randevuları duruyor.",
+      },
+    );
   }
 
   return (
@@ -252,14 +325,18 @@ function StaffRow({
       <button
         type="button"
         onClick={onOpen}
-        className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-3 pl-4 text-left transition-colors active:bg-muted"
+        disabled={!canManage && !isSelf}
+        className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-3 pl-4 text-left transition-colors active:bg-muted disabled:active:bg-transparent"
       >
         <span
           className={cn(
             "grid size-10 shrink-0 place-items-center rounded-full text-base font-semibold text-[#0F0F11]",
             !s.is_active && "opacity-40 grayscale",
           )}
-          style={{ backgroundColor: s.color_hex, boxShadow: `0 0 16px ${withAlpha(s.color_hex, 0.35)}` }}
+          style={{
+            backgroundColor: s.color_hex,
+            boxShadow: `0 0 16px ${withAlpha(s.color_hex, 0.35)}`,
+          }}
         >
           {s.name[0]?.toLocaleUpperCase("tr")}
         </span>
@@ -268,7 +345,9 @@ function StaffRow({
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
             {s.profile_id ? (
               <>
-                <KeyRound className="size-3" /> {isSelf ? "Sizin hesabınız" : "Giriş hesabı var"}
+                <KeyRound className="size-3" />{" "}
+                {role ? ROLE_LABEL[role] : "Hesap"}
+                {isSelf && " · siz"}
               </>
             ) : (
               "Hesapsız"
@@ -277,7 +356,7 @@ function StaffRow({
           </span>
         </span>
       </button>
-      {!isSelf && (
+      {canManage && (
         <button
           type="button"
           onClick={toggle}
@@ -289,10 +368,23 @@ function StaffRow({
               : "border-emerald-500/50 bg-emerald-500/10 text-emerald-400",
           )}
         >
-          {busy ? <Loader2 className="size-4 animate-spin" /> : s.is_active ? "Pasif yap" : "Aktif yap"}
+          {busy ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : s.is_active ? (
+            "Pasif yap"
+          ) : (
+            "Aktif yap"
+          )}
         </button>
       )}
-      {isSelf && <ChevronRight className="mr-4 size-5 shrink-0 text-muted-foreground" />}
+      {isSelf && (
+        <ChevronRight className="mr-4 size-5 shrink-0 text-muted-foreground" />
+      )}
+      {!canManage && !isSelf && (
+        <span className="mr-4 flex items-center gap-1 text-xs text-muted-foreground">
+          <Lock className="size-3.5" /> Korumalı
+        </span>
+      )}
     </li>
   );
 }

@@ -12,7 +12,8 @@ import {
 import { useRouter } from "next/navigation";
 import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
-import type { Profile, Salon, Service, Staff } from "@/lib/database.types";
+import type { Profile, ProfileRole, Salon, Service, Staff } from "@/lib/database.types";
+import { isManagerRole } from "@/lib/roles";
 
 type Status = "loading" | "ready" | "no-salon" | "inactive" | "error";
 
@@ -21,8 +22,13 @@ type SalonContextValue = {
   error: string | null;
   userEmail: string | null;
   profile: Profile | null;
-  /** Salon sahibi / yönetici (Personel yönetimi yetkisi) */
+  /** En üst yetkili (admin) */
   isAdmin: boolean;
+  /** Personel yönetimi + işlem türleri + yedek (admin veya patron) */
+  isManager: boolean;
+  /** Salon üyelerinin rolleri: profiles.id → rol (personel satırlarında yetki göstermek için) */
+  memberRoles: Record<string, ProfileRole>;
+  setMemberRole: (profileId: string, role: ProfileRole) => void;
   salon: Salon | null;
   /** Tüm personel (pasifler dahil), sıralı */
   staff: Staff[];
@@ -63,6 +69,7 @@ export function SalonProvider({ children }: { children: ReactNode }) {
   const [salon, setSalon] = useState<Salon | null>(null);
   const [staff, setStaff] = useState<Staff[]>([]);
   const [services, setServices] = useState<Service[]>([]);
+  const [memberRoles, setMemberRoles] = useState<Record<string, ProfileRole>>({});
   const [reloadKey, setReloadKey] = useState(0);
 
   // İlk yükleme: kullanıcı → profil → salon + katalog
@@ -100,10 +107,11 @@ export function SalonProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const [salonRes, staffRes, servicesRes] = await Promise.all([
+      const [salonRes, staffRes, servicesRes, membersRes] = await Promise.all([
         supabase.from("salons").select("*").eq("id", prof.salon_id).maybeSingle(),
         supabase.from("staff").select("*"),
         supabase.from("services").select("*"),
+        supabase.from("profiles").select("id, role"),
       ]);
       if (cancelled) return;
       const firstErr = salonRes.error ?? staffRes.error ?? servicesRes.error;
@@ -115,6 +123,7 @@ export function SalonProvider({ children }: { children: ReactNode }) {
       setSalon(salonRes.data);
       setStaff(sortStaff(staffRes.data ?? []));
       setServices(sortServices(servicesRes.data ?? []));
+      setMemberRoles(Object.fromEntries((membersRes.data ?? []).map((m) => [m.id, m.role])));
       setStatus("ready");
     })();
 
@@ -198,7 +207,12 @@ export function SalonProvider({ children }: { children: ReactNode }) {
   }, [supabase, router]);
 
   const activeStaff = useMemo(() => staff.filter((s) => s.is_active), [staff]);
-  const isAdmin = profile?.role === "owner" || profile?.role === "admin";
+  const isAdmin = profile?.role === "admin";
+  const isManager = isManagerRole(profile?.role);
+  const setMemberRole = useCallback(
+    (profileId: string, role: ProfileRole) => setMemberRoles((prev) => ({ ...prev, [profileId]: role })),
+    [],
+  );
 
   const value = useMemo<SalonContextValue>(
     () => ({
@@ -207,6 +221,9 @@ export function SalonProvider({ children }: { children: ReactNode }) {
       userEmail,
       profile,
       isAdmin,
+      isManager,
+      memberRoles,
+      setMemberRole,
       salon,
       staff,
       activeStaff,
@@ -224,6 +241,9 @@ export function SalonProvider({ children }: { children: ReactNode }) {
       userEmail,
       profile,
       isAdmin,
+      isManager,
+      memberRoles,
+      setMemberRole,
       salon,
       staff,
       activeStaff,
