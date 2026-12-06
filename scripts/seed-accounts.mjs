@@ -1,11 +1,12 @@
 // Tek seferlik hesap kurulumu: patron + personel hesaplarını e-posta onayı OLMADAN oluşturur/günceller,
 // profiles (salon, rol, aktif) ve staff (takvim personeli) kayıtlarına bağlar.
 //
-//   npm run seed:accounts                     → eksik hesapları oluşturur (yeni hesaplara rastgele şifre)
+//   npm run seed:accounts                     → eksik hesapları oluşturur (şifre: .env.local SEED_PASSWORD_*, yoksa rastgele)
 //   npm run seed:accounts -- --reset-passwords → mevcut hesapların şifrelerini de yeniler
 //
 // Gerekli (.env.local): NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 // İsteğe bağlı: SEED_SALON_ID (birden fazla salon varsa)
+//                SEED_PASSWORD_EROL, SEED_PASSWORD_PERSONEL1, SEED_PASSWORD_PERSONEL2 (şifreleri ASLA bu dosyaya yazmayın)
 // Önkoşul: supabase/schema.sql güncel hâliyle çalıştırılmış olmalı (admin/patron/staff rolleri).
 // Tekrar çalıştırmak güvenlidir (idempotent). Admin hesabına asla dokunmaz.
 
@@ -13,9 +14,9 @@ import { randomInt } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
 const ACCOUNTS = [
-  { email: "erol@eysalon.app", role: "patron", name: "Erol" },
-  { email: "personel1@eysalon.app", role: "staff", name: "Personel 1" },
-  { email: "personel2@eysalon.app", role: "staff", name: "Personel 2" },
+  { email: "erol@eysalon.app", role: "patron", name: "Erol", passwordEnv: "SEED_PASSWORD_EROL" },
+  { email: "personel1@eysalon.app", role: "staff", name: "Personel 1", passwordEnv: "SEED_PASSWORD_PERSONEL1" },
+  { email: "personel2@eysalon.app", role: "staff", name: "Personel 2", passwordEnv: "SEED_PASSWORD_PERSONEL2" },
 ];
 
 const COLORS = ["#D4AF37", "#F87171", "#FB923C", "#A3E635", "#34D399", "#2DD4BF", "#38BDF8", "#818CF8", "#C084FC", "#F472B6"];
@@ -41,6 +42,9 @@ function generatePassword() {
 }
 
 const fold = (s) => s.trim().toLocaleLowerCase("tr");
+
+/** Hesabın şifresi .env.local'den (ör. SEED_PASSWORD_EROL); tanımlı değilse null → rastgele üretilir */
+const envPassword = (acc) => process.env[acc.passwordEnv]?.trim() || null;
 
 async function findSalonId() {
   if (process.env.SEED_SALON_ID) return process.env.SEED_SALON_ID.trim();
@@ -86,7 +90,7 @@ async function main() {
         results.push({ email, role: "admin", status: "ATLANDI (admin hesabına dokunulmaz)", password: "-" });
         continue;
       }
-      if (resetPasswords) password = generatePassword();
+      if (resetPasswords) password = envPassword(acc) || generatePassword();
       const { error } = await db.auth.admin.updateUserById(user.id, {
         email_confirm: true,
         ban_duration: "none",
@@ -95,7 +99,7 @@ async function main() {
       });
       if (error) die(`${email} güncellenemedi: ${error.message}`);
     } else {
-      password = generatePassword();
+      password = envPassword(acc) || generatePassword();
       const { data, error } = await db.auth.admin.createUser({
         email,
         password,
@@ -139,7 +143,7 @@ async function main() {
       staffRows.push(data);
     }
 
-    results.push({ email, role: acc.role, status: created ? "oluşturuldu" : "güncellendi", password: password ?? "(değişmedi)" });
+    results.push({ email, role: acc.role, status: created ? "oluşturuldu" : "güncellendi", password: !password ? "(değişmedi)" : envPassword(acc) ? "(.env.local)" : password });
   }
 
   console.table(results);
