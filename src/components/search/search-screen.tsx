@@ -30,7 +30,16 @@ const RANGES: { value: Range; label: string }[] = [
   { value: "custom", label: "Tarih aralığı" },
 ];
 
-type Params = { term: string; range: Range; from: string; to: string; today: string; reload: number };
+type Params = {
+  term: string;
+  range: Range;
+  from: string;
+  to: string;
+  today: string;
+  /** Geçmiş arşivdeyken bugün: bundan önceki randevular sorgulanmaz */
+  minDate: string | null;
+  reload: number;
+};
 const paramsKey = (p: Params) => JSON.stringify(p);
 
 type SheetState = { open: boolean; key: number; appointment: DayAppointment | null };
@@ -43,10 +52,13 @@ export function SearchScreen() {
   const supabase = createClient();
   const router = useRouter();
   const { profile, staff } = useSalon();
-  const { today, setSelectedDate } = useCalendar();
+  const { today, setSelectedDate, showPast } = useCalendar();
 
   const [text, setText] = useState("");
-  const [range, setRange] = useState<Range>("upcoming");
+  const [pickedRange, setRange] = useState<Range>("upcoming");
+  // Geçmiş arşivdeyken "Geçmiş" filtresi yok
+  const range: Range = !showPast && pickedRange === "past" ? "upcoming" : pickedRange;
+  const ranges = showPast ? RANGES : RANGES.filter((r) => r.value !== "past");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [reload, setReload] = useState(0);
@@ -54,7 +66,8 @@ export function SearchScreen() {
   const [sheet, setSheet] = useState<SheetState>({ open: false, key: 0, appointment: null });
 
   const term = sanitizeQuery(text);
-  const params: Params | null = today ? { term, range, from, to, today, reload } : null;
+  const minDate = showPast ? null : today;
+  const params: Params | null = today ? { term, range, from, to, today, minDate, reload } : null;
   const key = params ? paramsKey(params) : null;
 
   useLiveRefresh("search", LIVE_TABLES, profile?.salon_id ?? null, () => setReload((r) => r + 1));
@@ -83,6 +96,8 @@ export function SearchScreen() {
         if (params.from) query = query.gte("appointment_date", params.from);
         if (params.to) query = query.lte("appointment_date", params.to);
       }
+      // Arşiv: günü geçen randevular silinmez, yalnızca listeden gizlenir
+      if (params.minDate && params.range !== "upcoming") query = query.gte("appointment_date", params.minDate);
 
       const ascending = params.range !== "past";
       const { data, error } = await query
@@ -161,7 +176,7 @@ export function SearchScreen() {
         </label>
 
         <div className="-mx-5 flex gap-2 overflow-x-auto px-5 no-scrollbar">
-          {RANGES.map((r) => (
+          {ranges.map((r) => (
             <button
               key={r.value}
               type="button"
@@ -181,8 +196,14 @@ export function SearchScreen() {
 
         {range === "custom" && (
           <div className="grid grid-cols-2 gap-2">
-            <DateField label="Başlangıç" value={from} max={to || undefined} onChange={setFrom} />
-            <DateField label="Bitiş" value={to} min={from || undefined} onChange={setTo} />
+            <DateField
+              label="Başlangıç"
+              value={from}
+              min={minDate ?? undefined}
+              max={to || undefined}
+              onChange={setFrom}
+            />
+            <DateField label="Bitiş" value={to} min={from || minDate || undefined} onChange={setTo} />
           </div>
         )}
       </div>

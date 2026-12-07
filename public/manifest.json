@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Salon Randevu",
-  "short_name": "Randevu",
-  "description": "Kuaför salonu için canlı senkronize randevu yönetimi",
+  "name": "Erol Yıldırım Randevu Sistemi",
+  "short_name": "Erol Yıldırım",
+  "description": "Erol Yıldırım kuaför salonu için canlı senkronize randevu yönetimi",
   "lang": "tr",
   "dir": "ltr",
   "start_url": "/",

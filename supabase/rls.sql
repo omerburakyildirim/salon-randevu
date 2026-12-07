@@ -1,5 +1,5 @@
 -- =====================================================================
---  Salon Randevu — GÜVENLİK (RLS) GÜNCELLEMESİ
+--  Erol Yıldırım Randevu Sistemi — GÜVENLİK (RLS) GÜNCELLEMESİ
 --  Supabase Dashboard > SQL Editor'da TAMAMINI çalıştırın. Tekrar çalıştırılabilir (idempotent). Veri silmez.
 --  BU DOSYA ÜRETİLİR: kaynak supabase/schema.sql → `npm run db:rls`. Elle düzenlemeyin.
 -- =====================================================================
@@ -162,7 +162,8 @@ create policy "profiles_select" on public.profiles
   for select to authenticated
   using (id = auth.uid() or salon_id = public.current_salon_id());
 
--- staff rolü kendi profilini bile değiştiremez. admin/patron: kendisi + yönetebildiği hesaplar (can_manage_profile).
+-- admin/patron: kendisi + yönetebildiği hesaplar (can_manage_profile) → başka personelin görünen adı.
+-- admin: admin olmayan herkes; patron: yalnızca staff. staff yalnızca kendi satırını (profiles_update_self).
 create policy "profiles_update_manager" on public.profiles
   for update to authenticated
   using (
@@ -192,6 +193,7 @@ language plpgsql
 as $$
 declare
   from_client boolean := auth.uid() is not null and coalesce(auth.jwt() ->> 'role', '') <> 'service_role';
+  raw_display text := new.display_name;
 begin
   if from_client then
     if new.id is distinct from old.id
@@ -204,8 +206,13 @@ begin
     end if;
   end if;
   new.full_name    := nullif(trim(new.full_name), '');
-  new.display_name := nullif(regexp_replace(trim(new.display_name), '\s+', ' ', 'g'), '');
-  -- İstemci görünen adı silemez / boşluklarla boşaltamaz (imza boş kalmasın)
+  -- Tüm boşluk türleri (sekme, satır sonu…) tek boşluğa indirilir, baş/son boşluk atılır
+  new.display_name := nullif(btrim(regexp_replace(new.display_name, '\s+', ' ', 'g')), '');
+  -- Boş / yalnızca boşluktan oluşan görünen ad kimseden kabul edilmez (sunucu dahil — imza boş kalmasın)
+  if raw_display is not null and raw_display is distinct from old.display_name and new.display_name is null then
+    raise exception 'Görünen ad boş olamaz' using errcode = '23514';
+  end if;
+  -- İstemci mevcut görünen adı NULL yaparak da silemez
   if from_client and new.display_name is null and old.display_name is not null then
     raise exception 'Görünen ad boş olamaz' using errcode = '23514';
   end if;
@@ -218,11 +225,11 @@ create trigger profiles_protect_columns
   before update on public.profiles
   for each row execute function public.protect_profile_columns();
 
--- Görünen ad: boş olamaz (NULL = henüz atanmamış), en fazla 60 karakter
+-- Görünen ad: boş / yalnızca boşluk olamaz (NULL = henüz atanmamış), en fazla 60 karakter
 alter table public.profiles drop constraint if exists profiles_display_name_check;
 alter table public.profiles
   add constraint profiles_display_name_check
-  check (display_name is null or char_length(display_name) between 1 and 60) not valid;
+  check (display_name is null or (char_length(display_name) between 1 and 60 and display_name ~ '\S')) not valid;
 
 -- staff (takvim personeli) ----------------------------------------------
 create policy "staff_select" on public.staff

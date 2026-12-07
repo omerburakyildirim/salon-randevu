@@ -286,7 +286,15 @@ export async function updateDisplayName(staffId: string, displayName: string): P
     if (denied) return denied;
   }
 
-  const { error } = await admin.from("profiles").update({ display_name: name }).eq("id", staff.profile_id);
+  // Güncellenen satırı geri iste: 0 satır = değişmedi (asla "başarılı" varsayma)
+  const { data: updated, error } = await admin
+    .from("profiles")
+    .update({ display_name: name })
+    .eq("id", staff.profile_id)
+    .eq("salon_id", ctx.salonId)
+    .select("display_name")
+    .maybeSingle();
   if (error) return fail(error.message);
-  return { ok: true, data: name };
+  if (!updated?.display_name) return fail("Görünen ad güncellenemedi.");
+  return { ok: true, data: updated.display_name };
 }

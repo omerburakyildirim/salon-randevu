@@ -1,6 +1,6 @@
-// Salon Randevu — minimal service worker.
+// Erol Yıldırım Randevu Sistemi — minimal service worker.
 // Randevu verisi her zaman canlı (Supabase) gelir; burada yalnızca derlenmiş statik dosyalar önbelleğe alınır.
-const CACHE = "salon-static-v1";
+const CACHE = "salon-static-v2";
 
 self.addEventListener("install", () => self.skipWaiting());
 

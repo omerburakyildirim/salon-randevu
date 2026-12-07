@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { salonNowMinutes } from "@/lib/dates";
 
 function subscribe(onChange: () => void) {
   const id = window.setInterval(onChange, 30_000);
@@ -11,13 +12,10 @@ function subscribe(onChange: () => void) {
   };
 }
 
-const getSnapshot = () => {
-  const d = new Date();
-  return d.getHours() * 60 + d.getMinutes();
-};
+const getSnapshot = () => salonNowMinutes();
 const getServerSnapshot = () => null;
 
-/** Şu anki saat (gece yarısından itibaren dakika). Prerender sırasında null. */
+/** Şu anki saat, Türkiye saatiyle (gece yarısından itibaren dakika). Prerender sırasında null. */
 export function useNowMinutes() {
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }

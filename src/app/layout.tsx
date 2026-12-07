@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist_Mono, Inter, Playfair_Display } from "next/font/google";
 import { Toaster } from "@/components/ui/sonner";
 import { ServiceWorkerRegister } from "@/components/pwa/service-worker-register";
+import { APP_DESCRIPTION, APP_NAME, APP_SHORT_NAME } from "@/lib/brand";
 import "./globals.css";
 
 const inter = Inter({
@@ -21,15 +22,15 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "Salon Randevu",
-    template: "%s · Salon Randevu",
+    default: APP_NAME,
+    template: `%s · ${APP_NAME}`,
   },
-  description: "Kuaför salonu için canlı senkronize randevu yönetimi",
-  applicationName: "Salon Randevu",
+  description: APP_DESCRIPTION,
+  applicationName: APP_NAME,
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
-    title: "Randevu",
+    title: APP_SHORT_NAME,
     statusBarStyle: "black-translucent",
   },
   formatDetection: { telephone: false, email: false, address: false },

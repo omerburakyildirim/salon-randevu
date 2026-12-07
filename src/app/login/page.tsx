@@ -22,8 +22,8 @@ export default function LoginPage() {
         <section className="flex flex-1 flex-col items-center justify-center gap-6 pt-12 pb-8 text-center">
           <BrandMark className="size-20 animate-in fade-in zoom-in-95 duration-700" />
           <div className="space-y-2 animate-in fade-in slide-in-from-bottom-2 duration-700">
-            <h1 className="font-display text-4xl font-semibold tracking-tight">
-              Salon <span className="text-gold">Randevu</span>
+            <h1 className="font-display text-4xl font-semibold tracking-tight text-balance">
+              Erol Yıldırım <span className="text-gold">Randevu Sistemi</span>
             </h1>
             <p className="text-base text-muted-foreground">
               Ekibinizin ortak randevu defteri — her telefonda, anında.

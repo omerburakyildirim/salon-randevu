@@ -20,12 +20,15 @@ export function MonthYearPicker({
   onOpenChange,
   selectedDate,
   today,
+  minDate = null,
   onSelect,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   selectedDate: string;
   today: string;
+  /** Bu günden öncesi seçilemez (geçmiş arşivdeyken bugün) */
+  minDate?: string | null;
   onSelect: (key: string) => void;
 }) {
   const sel = fromDateKey(selectedDate);
@@ -34,11 +37,15 @@ export function MonthYearPicker({
   const [viewMonth, setViewMonth] = useState(sel.getMonth());
 
   const thisYear = todayDate.getFullYear();
+  const min = minDate ? fromDateKey(minDate) : null;
+  const minYear = min?.getFullYear() ?? null;
+  const minMonthIdx = min ? min.getFullYear() * 12 + min.getMonth() : null;
+  const isMonthBlocked = (y: number, m: number) => minMonthIdx !== null && y * 12 + m < minMonthIdx;
   const years = useMemo(() => {
-    const from = Math.min(thisYear - 1, viewYear);
+    const from = minYear ?? Math.min(thisYear - 1, viewYear);
     const to = Math.max(thisYear + 10, viewYear);
     return Array.from({ length: to - from + 1 }, (_, i) => from + i);
-  }, [thisYear, viewYear]);
+  }, [thisYear, viewYear, minYear]);
 
   // Seçili yıl çipini görünür tut
   const yearRefs = useRef(new Map<number, HTMLButtonElement>());
@@ -65,8 +72,18 @@ export function MonthYearPicker({
 
   function shiftMonth(delta: number) {
     const m = viewMonth + delta;
-    setViewYear((y) => y + Math.floor(m / 12));
-    setViewMonth(((m % 12) + 12) % 12);
+    const y = viewYear + Math.floor(m / 12);
+    const month = ((m % 12) + 12) % 12;
+    if (isMonthBlocked(y, month)) return;
+    setViewYear(y);
+    setViewMonth(month);
+  }
+
+  function chooseYear(y: number) {
+    if (minYear !== null && y < minYear) return;
+    setViewYear(y);
+    // Arşivlenen bir aya düşmesin
+    if (min && isMonthBlocked(y, viewMonth)) setViewMonth(min.getMonth());
   }
 
   const monthTitle = formatTr(new Date(viewYear, viewMonth, 1), "LLLL yyyy");
@@ -92,8 +109,9 @@ export function MonthYearPicker({
         <button
           type="button"
           aria-label="Önceki yıl"
-          onClick={() => setViewYear((y) => y - 1)}
-          className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground active:bg-muted"
+          onClick={() => chooseYear(viewYear - 1)}
+          disabled={minYear !== null && viewYear <= minYear}
+          className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground active:bg-muted disabled:opacity-30"
         >
           <ChevronLeft className="size-5" />
         </button>
@@ -106,7 +124,7 @@ export function MonthYearPicker({
                 else yearRefs.current.delete(y);
               }}
               type="button"
-              onClick={() => setViewYear(y)}
+              onClick={() => chooseYear(y)}
               className={cn(
                 "h-11 shrink-0 rounded-xl border px-4 text-base font-semibold tabular-nums transition-colors",
                 y === viewYear
@@ -121,7 +139,7 @@ export function MonthYearPicker({
         <button
           type="button"
           aria-label="Sonraki yıl"
-          onClick={() => setViewYear((y) => y + 1)}
+          onClick={() => chooseYear(viewYear + 1)}
           className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground active:bg-muted"
         >
           <ChevronRight className="size-5" />
@@ -133,13 +151,15 @@ export function MonthYearPicker({
         {MONTHS.map((name, m) => {
           const active = m === viewMonth;
           const isCurrent = m === todayDate.getMonth() && viewYear === thisYear;
+          const blocked = isMonthBlocked(viewYear, m);
           return (
             <button
               key={name}
               type="button"
               onClick={() => setViewMonth(m)}
+              disabled={blocked}
               className={cn(
-                "h-11 rounded-xl text-sm font-medium transition-colors",
+                "h-11 rounded-xl text-sm font-medium transition-colors disabled:opacity-30",
                 active
                   ? "bg-gold text-primary-foreground"
                   : cn("bg-surface-2 active:bg-muted", isCurrent && "text-gold"),
@@ -158,7 +178,8 @@ export function MonthYearPicker({
             type="button"
             aria-label="Önceki ay"
             onClick={() => shiftMonth(-1)}
-            className="grid size-10 place-items-center rounded-xl text-muted-foreground active:bg-muted"
+            disabled={isMonthBlocked(viewYear + Math.floor((viewMonth - 1) / 12), (viewMonth + 11) % 12)}
+            className="grid size-10 place-items-center rounded-xl text-muted-foreground active:bg-muted disabled:opacity-30"
           >
             <ChevronLeft className="size-5" />
           </button>
@@ -183,13 +204,15 @@ export function MonthYearPicker({
             const key = toDateKey(d);
             const isSel = key === selectedDate;
             const isToday = key === today;
+            const archived = minDate !== null && key < minDate;
             return (
               <button
                 key={key}
                 type="button"
                 onClick={() => pick(d)}
+                disabled={archived}
                 className={cn(
-                  "relative grid aspect-square place-items-center rounded-xl text-base tabular-nums transition-colors",
+                  "relative grid aspect-square place-items-center rounded-xl text-base tabular-nums transition-colors disabled:opacity-25",
                   isSel
                     ? "bg-gold font-semibold text-primary-foreground"
                     : cn("active:bg-muted", isToday && "font-semibold text-gold ring-1 ring-gold/50"),

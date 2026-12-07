@@ -27,7 +27,7 @@ const rlsEnd = indexOf((l) => l.startsWith("--  REALTIME"), rlsStart, "REALTIME 
 const slice = (a, b) => lines.slice(a, b).join("\n").trimEnd();
 
 const out = `-- =====================================================================
---  Salon Randevu — GÜVENLİK (RLS) GÜNCELLEMESİ
+--  Erol Yıldırım Randevu Sistemi — GÜVENLİK (RLS) GÜNCELLEMESİ
 --  Supabase Dashboard > SQL Editor'da TAMAMINI çalıştırın. Tekrar çalıştırılabilir (idempotent). Veri silmez.
 --  BU DOSYA ÜRETİLİR: kaynak supabase/schema.sql → \`npm run db:rls\`. Elle düzenlemeyin.
 -- =====================================================================

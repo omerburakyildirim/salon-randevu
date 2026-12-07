@@ -3,14 +3,13 @@
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useCalendar } from "@/components/app/calendar-provider";
-import { useSalon } from "@/components/app/salon-provider";
+import { APP_NAME } from "@/lib/brand";
 import { formatTr } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { MonthYearPicker } from "./month-year-picker";
 
 export function CalendarHeader() {
-  const { salon } = useSalon();
-  const { today, selectedDate, setSelectedDate, goToday } = useCalendar();
+  const { today, selectedDate, setSelectedDate, goToday, minDate } = useCalendar();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerKey, setPickerKey] = useState(0);
 
@@ -32,7 +31,7 @@ export function CalendarHeader() {
       >
         <div className="min-w-0">
           <p className="truncate text-xs font-medium tracking-[0.18em] text-muted-foreground uppercase">
-            {salon?.name ?? "Salon"}
+            {APP_NAME}
           </p>
           <p className="flex items-baseline gap-2 font-display text-[1.75rem] leading-tight font-semibold">
             {selectedDate ? (
@@ -69,6 +68,7 @@ export function CalendarHeader() {
           onOpenChange={setPickerOpen}
           selectedDate={selectedDate}
           today={today}
+          minDate={minDate}
           onSelect={setSelectedDate}
         />
       )}

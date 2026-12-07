@@ -20,18 +20,22 @@ type Window = { start: string; count: number };
  * Ay/Yıl seçiciyle uzak bir tarihe atlanınca pencere o tarihin etrafında yeniden kurulur.
  */
 export function DateStrip() {
-  const { today, selectedDate, setSelectedDate } = useCalendar();
+  const { today, selectedDate, setSelectedDate, minDate } = useCalendar();
   const scroller = useRef<HTMLDivElement>(null);
   const [win, setWin] = useState<Window | null>(null);
   const pendingPrepend = useRef(0);
   const extending = useRef(false);
   const centeredFor = useRef<string | null>(null);
 
-  // Seçili gün pencerenin dışındaysa (ör. 2028'e atlandı) pencereyi render sırasında yeniden kur.
+  // Seçili gün pencerenin dışındaysa (ör. 2028'e atlandı) ya da pencere arşivlenen geçmişe taşıyorsa
+  // pencereyi render sırasında yeniden kur. Geçmiş gizliyken şerit bugünden başlar.
   if (selectedDate) {
     const idx = win ? differenceInCalendarDays(fromDateKey(selectedDate), fromDateKey(win.start)) : -1;
-    if (!win || idx < 0 || idx >= win.count) {
-      setWin({ start: addDaysToKey(selectedDate, -BUFFER), count: BUFFER * 2 + 1 });
+    if (!win || idx < 0 || idx >= win.count || (minDate && win.start < minDate)) {
+      const wanted = addDaysToKey(selectedDate, -BUFFER);
+      const start = minDate && wanted < minDate ? minDate : wanted;
+      const lead = differenceInCalendarDays(fromDateKey(selectedDate), fromDateKey(start));
+      setWin({ start, count: lead + BUFFER + 1 });
     }
   }
 
@@ -66,10 +70,14 @@ export function DateStrip() {
   function onScroll() {
     const el = scroller.current;
     if (!el || !win || extending.current) return;
-    if (el.scrollLeft < EDGE) {
+    if (el.scrollLeft < EDGE && (!minDate || win.start > minDate)) {
+      // Geçmiş gizliyken bugünün öncesine genişleme
+      const wanted = addDaysToKey(win.start, -EXTEND);
+      const start = minDate && wanted < minDate ? minDate : wanted;
+      const added = differenceInCalendarDays(fromDateKey(win.start), fromDateKey(start));
       extending.current = true;
-      pendingPrepend.current = EXTEND;
-      setWin((w) => w && { start: addDaysToKey(w.start, -EXTEND), count: w.count + EXTEND });
+      pendingPrepend.current = added;
+      setWin((w) => w && { start, count: w.count + added });
     } else if (el.scrollLeft + el.clientWidth > el.scrollWidth - EDGE) {
       extending.current = true;
       setWin((w) => w && { ...w, count: w.count + EXTEND });

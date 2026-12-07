@@ -23,6 +23,7 @@ import { formatDuration, formatMoney } from "@/lib/format";
 import { withAlpha } from "@/lib/colors";
 import { canManageRole, ROLE_LABEL } from "@/lib/roles";
 import { cn } from "@/lib/utils";
+import { ArchiveCard } from "./archive-card";
 import { BackupCard } from "./backup-card";
 import { ServiceSheet } from "./service-sheet";
 import { StaffSheet } from "./staff-sheet";
@@ -158,6 +159,8 @@ export function AdminScreen() {
                 </List>
               )}
             </Section>
+
+            <ArchiveCard />
 
             <BackupCard />
           </>

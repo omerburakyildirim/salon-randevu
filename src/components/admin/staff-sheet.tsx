@@ -122,6 +122,12 @@ export function StaffSheet({
       toast.error("Ad soyad boş olamaz");
       return;
     }
+    // Görünen ad düzenlenebiliyorsa boş / yalnızca boşluk kabul edilmez (sunucu ve DB de reddeder)
+    const trimmedDisplay = displayName.trim().replace(/\s+/g, " ");
+    if (staff?.profile_id && canEditDisplayName && !trimmedDisplay && displayName !== initialDisplayName) {
+      toast.error("Görünen ad boş olamaz");
+      return;
+    }
 
     // Giriş hesabıyla birlikte (yeni personel veya hesapsız personele hesap açma)
     if (withAccount && !hasAccount) {
@@ -175,11 +181,9 @@ export function StaffSheet({
       return;
     }
     // Görünen ad (imza) ayrı: profiles.display_name — sunucu eylemiyle
-    const trimmedDisplay = displayName.trim();
     if (
       staff?.profile_id &&
       canEditDisplayName &&
-      trimmedDisplay &&
       trimmedDisplay !== initialDisplayName
     ) {
       const res = await updateDisplayName(staff.id, trimmedDisplay);

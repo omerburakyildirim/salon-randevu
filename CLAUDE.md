@@ -71,7 +71,13 @@ Fazlar halinde ilerle. Her faz sonunda `npm run build` hatasız geçmeli, kısa 
 - Uygulama sekmeleri `src/app/(app)/` route grubunda (`/`, `/ara`, `/musteriler`, `/yonetim`); `AppShell`
   (`src/components/app/`) `SalonProvider` (profil, salon, personel, işlemler + realtime) ve `CalendarProvider`
   (seçili gün, personel filtresi — sekme değişince korunur) sağlar. Bileşen içinden `useSalon()` / `useCalendar()`.
-- "Bugün" için `useToday()` (`src/hooks/use-today.ts`) kullanın; tarih anahtarları `yyyy-MM-dd` (`src/lib/dates.ts`).
+- "Bugün" için `useToday()` (`src/hooks/use-today.ts`) kullanın — **Türkiye saatine göre** (`salonTodayKey`,
+  `Europe/Istanbul`), cihaz saat diliminden bağımsız; tarih anahtarları `yyyy-MM-dd` (`src/lib/dates.ts`).
+- Marka adı tek yerde: `src/lib/brand.ts` (`APP_NAME` = "Erol Yıldırım Randevu Sistemi") + `public/manifest.json`.
+- **Geçmiş randevu arşivi:** günü geçen randevular silinmez; varsayılan olarak takvim (tarih şeridi + Ay/Yıl
+  seçici bugünden başlar), Ara / Uzak ve müşteri geçmişinde gizlenir. `useCalendar().showPast` / `minDate`;
+  anahtar Yönetim → Arşiv (`ArchiveCard`, yalnızca admin/patron, cihaz başına localStorage). Yeni liste
+  ekranlarında `minDate` filtresini uygulayın. CSV yedek her zaman tüm kayıtları içerir.
 - Alt çekmeceler için `AppSheet` (`src/components/common/app-sheet.tsx`); formu her açılışta sıfırlamak için `key` artırın.
 - Takvim günü: `DayTimeline` — 30 dk'lık **dikey** satırlar, yatay sütun yok; aynı saatteki randevular alt alta tam
   genişlik kart. Saat etiketi / boş satır → o saate yeni randevu. Veri: `useDayAppointments` (gün + realtime +

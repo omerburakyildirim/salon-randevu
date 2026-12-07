@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CalendarPlus, Loader2, Phone, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { useCalendar } from "@/components/app/calendar-provider";
 import { useSalon } from "@/components/app/salon-provider";
 import { AppointmentCard } from "@/components/appointments/appointment-card";
 import { AppSheet } from "@/components/common/app-sheet";
@@ -37,6 +38,7 @@ export function CustomerSheet({
 }) {
   const supabase = createClient();
   const { staff } = useSalon();
+  const { showPast } = useCalendar();
   const isEdit = customer !== null;
 
   const [name, setName] = useState(customer?.full_name ?? "");
@@ -246,9 +248,15 @@ export function CustomerSheet({
                     onShowDate={onShowDate}
                   />
                 )}
-                {past.length > 0 && (
-                  <HistoryGroup title="Geçmiş" items={past} staffById={staffById} onShowDate={onShowDate} />
-                )}
+                {past.length > 0 &&
+                  (showPast ? (
+                    <HistoryGroup title="Geçmiş" items={past} staffById={staffById} onShowDate={onShowDate} />
+                  ) : (
+                    // Arşiv: geçmiş randevular silinmez, yalnızca gizlenir (Yönetim → Geçmiş randevuları göster)
+                    <p className="rounded-2xl border border-dashed border-border px-4 py-4 text-center text-sm text-muted-foreground">
+                      {past.length} geçmiş randevu arşivde.
+                    </p>
+                  ))}
               </>
             )}
           </section>
