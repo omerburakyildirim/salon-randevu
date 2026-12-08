@@ -714,6 +714,7 @@ export function startSyncEngine(config: Config) {
   subscribeRealtime();
   void refreshCounts();
   void (async () => {
+    await retrySchemaConflicts().catch(() => {});
     await verifyAuth();
     await flush();
     await pull();
@@ -801,6 +802,20 @@ export async function resolveConflict(id: string, action: ConflictAction) {
   failures = 0;
   setState({ nextRetryAt: null });
   requestSync();
+}
+
+/**
+ * Eski sürümün "kolon yok" (schema cache) yüzünden reddettiği kayıtlar artık gönderilebilir (eksik kolon
+ * çıkarılır ya da SQL çalıştırılmıştır) → kullanıcı "Tekrar dene"ye basmadan kuyruğa geri alınır.
+ * Hazır işlemlerin kimliği sabit olduğundan sunucuda zaten varsa (23505) kopya oluşmaz.
+ */
+async function retrySchemaConflicts() {
+  const all = await listConflicts();
+  for (const c of all) {
+    if (c.kind === "rejected" && /could not find the '.+' column|column .+ does not exist/i.test(c.message ?? "")) {
+      await resolveConflict(c.id, "apply-mine");
+    }
+  }
 }
 
 export async function listConflicts(): Promise<ConflictRecord[]> {

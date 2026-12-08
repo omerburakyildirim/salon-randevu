@@ -576,6 +576,9 @@ begin
 end;
 $$;
 
+-- Yeni kolonlar API'de hemen görünsün (PostgREST şema önbelleği)
+notify pgrst, 'reload schema';
+
 -- =====================================================================
 --  İLK KURULUM (bir kez, elle)
 -- ---------------------------------------------------------------------

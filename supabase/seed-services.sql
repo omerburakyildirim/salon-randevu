@@ -46,5 +46,8 @@ select
 from hashed
 on conflict (id) do nothing;
 
+-- API şema önbelleğini yenile (yeni kolonlar hemen görünsün)
+notify pgrst, 'reload schema';
+
 -- Kontrol:
 -- select name, default_duration_min, sort_order, is_active from public.services order by sort_order, name;
