@@ -1,7 +1,5 @@
 "use client";
 
-import { Minus, Plus } from "lucide-react";
-import { formatDuration } from "@/lib/format";
 import { minToHHMM, WORK_END_MIN, WORK_START_MIN } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
@@ -13,34 +11,22 @@ const HOURS = Array.from(
 const MINUTES = Array.from({ length: 12 }, (_, i) => i * 5); // 00, 05 … 55
 
 /**
- * Klavyesiz, iki dokunuşla saat seçimi: önce saat, sonra dakika.
+ * Klavyesiz, iki dokunuşla TEK başlangıç saati seçimi: önce saat, sonra dakika (süre / bitiş yok).
  * Izgara dikey akar; yatay kaydırma/taşma yok, her hücre ≥ 44px.
  */
 export function TimePicker({
   startMin,
   onStartChange,
-  durationMin,
-  onDurationChange,
 }: {
   startMin: number | null;
   onStartChange: (min: number) => void;
-  durationMin: number;
-  onDurationChange: (min: number) => void;
 }) {
   const hour = startMin === null ? null : Math.floor(startMin / 60);
   const minute = startMin === null ? null : startMin % 60;
-  const endMin = startMin === null ? null : startMin + durationMin;
 
   // Aralık dışındaki mevcut bir randevunun saati (ör. 20:30) düzenlemede kaybolmasın
   const hours = hour !== null && !HOURS.includes(hour) ? [...HOURS, hour].sort((a, b) => a - b) : HOURS;
 
-  // 15 dk'nın altında 5'er, üstünde 15'er dakika
-  const step = (dir: 1 | -1) => {
-    const d = durationMin;
-    const next =
-      dir === 1 ? (d < 15 ? d + 5 : d + 15) : d > 15 ? Math.max(15, d - 15) : Math.max(5, d - 5);
-    onDurationChange(next);
-  };
 
   return (
     <div className="space-y-3">
@@ -83,41 +69,9 @@ export function TimePicker({
         ))}
       </div>
 
-      {/* Süre ve özet */}
-      <div className="flex items-center gap-3 rounded-2xl bg-surface-2 p-2">
-        <button
-          type="button"
-          aria-label="Süreyi azalt"
-          onClick={() => step(-1)}
-          disabled={durationMin <= 5}
-          className="grid size-12 shrink-0 place-items-center rounded-xl bg-card active:bg-muted disabled:opacity-40"
-        >
-          <Minus className="size-5" />
-        </button>
-        <div className="min-w-0 flex-1 text-center">
-          <p className="text-base font-semibold tabular-nums">
-            {startMin === null || endMin === null ? (
-              <span className="text-muted-foreground">Saat seçin</span>
-            ) : (
-              <>
-                {minToHHMM(startMin)} – {endMin >= 24 * 60 ? "24:00" : minToHHMM(endMin)}
-              </>
-            )}
-          </p>
-          <p className="text-sm text-muted-foreground">{formatDuration(durationMin)}</p>
-          {endMin !== null && endMin > WORK_END_MIN && (
-            <p className="text-xs text-amber-400">Kapanış saatini ({minToHHMM(WORK_END_MIN)}) geçiyor</p>
-          )}
-        </div>
-        <button
-          type="button"
-          aria-label="Süreyi artır"
-          onClick={() => step(1)}
-          className="grid size-12 shrink-0 place-items-center rounded-xl bg-card active:bg-muted"
-        >
-          <Plus className="size-5" />
-        </button>
-      </div>
+      {startMin !== null && startMin >= WORK_END_MIN && (
+        <p className="text-sm text-amber-400">Kapanış saatinden ({minToHHMM(WORK_END_MIN)}) sonra</p>
+      )}
     </div>
   );
 }

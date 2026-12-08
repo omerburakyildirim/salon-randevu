@@ -9,6 +9,7 @@ import {
 } from "@supabase/supabase-js";
 import type { Appointment, Profile, Salon } from "@/lib/database.types";
 import { createClient } from "@/lib/supabase/client";
+import { sameStartTime } from "@/lib/time";
 import { emitChange, onChange } from "./bus";
 import {
   DATA_TABLES,
@@ -343,7 +344,9 @@ async function sendOpOnce(op: OutboxOp): Promise<SendResult | { type: "missing-c
         p_exclude_id: op.row_id,
       });
       if (res.error && isTransient(res.error, res.status)) return { type: "transient", message: res.error.message };
-      overlaps = (res.data as Appointment[] | null) ?? [];
+      // Randevular tek bir başlangıç saatine bağlı: yalnızca AYNI saatteki randevu çakışmadır
+      // (RPC aralık kesişimine bakar; eski uzun aralıklı kayıtlar yanlış uyarı vermesin)
+      overlaps = ((res.data as Appointment[] | null) ?? []).filter((o) => sameStartTime(o.start_time, local.start_time));
     }
   }
 

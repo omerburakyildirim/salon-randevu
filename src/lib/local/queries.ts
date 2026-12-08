@@ -1,6 +1,7 @@
 "use client";
 
 import type { Appointment, Customer, CustomerLite, DayAppointment } from "@/lib/database.types";
+import { sameStartTime } from "@/lib/time";
 import { getAll, req, withTx } from "./db";
 
 /** Yerel veritabanından okuma yardımcıları (hepsi çevrimdışı çalışır) */
@@ -44,12 +45,11 @@ export async function attachCustomers(rows: Appointment[]): Promise<DayAppointme
   return rows.map((r) => ({ ...r, customer: r.customer_id ? (byId.get(r.customer_id) ?? null) : null }));
 }
 
-/** Aynı personel + gün + kesişen saat aralığındaki aktif randevular (yerel çakışma kontrolü) */
+/** Aynı personel + gün + AYNI başlangıç saatindeki aktif randevular (yerel çakışma kontrolü; süre yok) */
 export async function findLocalConflicts(
   staffId: string,
   date: string,
   start: string,
-  end: string,
   excludeId: string | null,
 ): Promise<DayAppointment[]> {
   const day = await appointmentsByDate(date);
@@ -58,8 +58,7 @@ export async function findLocalConflicts(
       a.staff_id === staffId &&
       a.status !== "cancelled" &&
       a.id !== excludeId &&
-      a.start_time < end &&
-      a.end_time > start,
+      sameStartTime(a.start_time, start),
   );
   return attachCustomers(hits);
 }

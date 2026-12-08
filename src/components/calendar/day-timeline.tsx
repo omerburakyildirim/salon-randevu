@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { Plus } from "lucide-react";
 import { useSalon } from "@/components/app/salon-provider";
 import { useNowMinutes } from "@/hooks/use-now-minutes";
-import { AppointmentCard, UNASSIGNED_COLOR } from "@/components/appointments/appointment-card";
+import { AppointmentCard } from "@/components/appointments/appointment-card";
 import type { DayAppointment } from "@/lib/database.types";
 import { formatTr, relativeDayLabel } from "@/lib/dates";
 import { minToHHMM, timeToMin, WORK_END_MIN, WORK_START_MIN } from "@/lib/time";
@@ -13,8 +13,8 @@ import { cn } from "@/lib/utils";
 const SLOT = 30; // dakika
 
 /**
- * Günün dikey saat akışı: her 30 dakika bir satır. Yatay sütun/taşma yok; aynı saatteki randevular
- * alt alta tam genişlikte kartlar olarak durur. Saat etiketine ya da boş satıra dokununca o saate
+ * Günün dikey saat akışı: her 30 dakika bir satır. Randevu yalnızca başladığı satırda görünür (süre / "devam
+ * ediyor" yok); aynı saatteki randevular alt alta tam genişlikte kartlar, birden fazlaysa saatin altında sayı. Saat etiketine ya da boş satıra dokununca o saate
  * yeni randevu açılır; karta dokununca düzenlenir.
  */
 export function DayTimeline({
@@ -50,8 +50,10 @@ export function DayTimeline({
     let start = WORK_START_MIN;
     let end = WORK_END_MIN;
     for (const a of visible) {
-      start = Math.min(start, Math.floor(timeToMin(a.start_time) / 60) * 60);
-      end = Math.max(end, Math.ceil(timeToMin(a.end_time) / 60) * 60);
+      // Yalnızca başlangıç saati (süre yok): aralık dışındaki randevunun satırı da görünsün
+      const s = timeToMin(a.start_time);
+      start = Math.min(start, Math.floor(s / 60) * 60);
+      end = Math.max(end, Math.floor(s / SLOT) * SLOT + SLOT);
     }
     return Array.from({ length: Math.max(1, (end - start) / SLOT) }, (_, i) => start + i * SLOT);
   }, [visible]);
@@ -101,14 +103,19 @@ export function DayTimeline({
       ) : (
         <ol>
           {slots.map((slot) => {
-            const starting = visible.filter((a) => {
-              const s = timeToMin(a.start_time);
-              return s >= slot && s < slot + SLOT;
-            });
-            const ongoing = visible.filter(
-              (a) =>
-                a.status !== "cancelled" && timeToMin(a.start_time) < slot && timeToMin(a.end_time) > slot,
-            );
+            // Bu satırdaki randevular (saate, sonra müşteri adına göre); iptaller en altta
+            const starting = visible
+              .filter((a) => {
+                const s = timeToMin(a.start_time);
+                return s >= slot && s < slot + SLOT;
+              })
+              .sort(
+                (a, b) =>
+                  Number(a.status === "cancelled") - Number(b.status === "cancelled") ||
+                  timeToMin(a.start_time) - timeToMin(b.start_time) ||
+                  (a.customer?.full_name ?? "").localeCompare(b.customer?.full_name ?? "", "tr"),
+              );
+            const count = starting.filter((a) => a.status !== "cancelled").length;
             const isPast = isToday && nowMin !== null && slot + SLOT <= nowMin;
             const hasNow = isToday && nowMin !== null && nowMin >= slot && nowMin < slot + SLOT;
             const fullHour = slot % 60 === 0;
@@ -127,6 +134,11 @@ export function DayTimeline({
                   )}
                 >
                   {minToHHMM(slot)}
+                  {count > 1 && (
+                    <span className="mt-1 ml-auto block w-fit rounded-full bg-gold-soft px-1.5 text-xs font-semibold text-gold">
+                      {count}
+                    </span>
+                  )}
                 </button>
 
                 <div
@@ -155,26 +167,7 @@ export function DayTimeline({
                         isPast ? "text-muted-foreground/40" : "text-muted-foreground/70",
                       )}
                     >
-                      {ongoing.length > 0 ? (
-                        <span className="flex min-w-0 flex-1 items-center gap-2 truncate">
-                          {ongoing.slice(0, 3).map((a) => (
-                            <span
-                              key={a.id}
-                              className="h-6 w-1 shrink-0 rounded-full"
-                              style={{
-                                backgroundColor: a.staff_id
-                                  ? (staffById.get(a.staff_id)?.color_hex ?? UNASSIGNED_COLOR)
-                                  : UNASSIGNED_COLOR,
-                              }}
-                            />
-                          ))}
-                          <span className="truncate">
-                            {ongoing.map((a) => a.customer?.full_name ?? "Randevu").join(", ")} devam ediyor
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="flex-1" />
-                      )}
+                      <span className="flex-1" />
                       <Plus className="size-5 shrink-0 opacity-60 group-active:opacity-100" />
                     </button>
                   )}

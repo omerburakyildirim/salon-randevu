@@ -30,7 +30,10 @@ Sıradan web sitesi / sıkışık Google Takvim gibi **görünmemeli**; App Stor
   çizilir (son satır 19:30, altında 20:00 "Gün sonu"); randevu formundaki saat ızgarası 08–19 başlangıç saatlerini
   gösterir (6 sütun × 2 satır, yatay kaydırma yok). Sabitler: `WORK_START_MIN` / `WORK_END_MIN` (`src/lib/time.ts`) —
   aralık yalnızca buradan değiştirilir. Aralık dışındaki mevcut randevular gizlenmez (görünüm onları kapsayacak kadar
-  genişler); 20:00'ı geçen kayıt engellenmez, sadece uyarı gösterilir.
+  genişler); 20:00'dan sonraki başlangıç engellenmez, sadece uyarı gösterilir.
+- **Randevu = TEK başlangıç saati (süre / bitiş YOK).** Formda süre ±, bitiş saati, takvimde "devam ediyor" satırı
+  yok; kart yalnızca başlangıç saatini (12:30) gösterir. `appointments.end_time` şemada zorunlu olduğundan
+  `autoEndTime(start)` (= başlangıç + 30 dk, `src/lib/time.ts`) ile otomatik yazılır; arayüzde end_time KULLANMAYIN.
 - **Boş saate dokunma:** takvimde boş satıra veya saat etiketine dokununca randevu formu o saat seçili açılır.
 - **Masaüstü:** ortalanmış mobil/tablet görünümü veya geniş ekranda personel sütunlu takvim.
 
@@ -47,7 +50,7 @@ Sıradan web sitesi / sıkışık Google Takvim gibi **görünmemeli**; App Stor
 
 ### Kritik iş kuralları
 1. **Realtime:** A telefonunda ekle/düzenle/sil → B telefonu sayfa yenilemeden anında güncellenir (`postgres_changes`).
-2. **Çakışma kontrolü:** aynı personele aynı tarih + kesişen saat aralığında randevu yazılırsa net uyarı;
+2. **Çakışma kontrolü:** aynı personele aynı tarih + AYNI başlangıç saatinde randevu yazılırsa net uyarı (`sameStartTime`);
    "Yine de kaydet" seçeneği sunulur (DB seviyesinde engellenmez).
 3. **RLS:** tüm tablolarda aktif; yalnızca giriş yapmış ve aynı `salon_id`'ye bağlı kullanıcılar kendi salon verisini okur/yazar
    (`public.current_salon_id()` yardımcı fonksiyonu).
@@ -86,8 +89,8 @@ Fazlar halinde ilerle. Her faz sonunda `npm run build` hatasız geçmeli, kısa 
   anahtar Yönetim → Arşiv (`ArchiveCard`, yalnızca admin/patron, cihaz başına localStorage). Yeni liste
   ekranlarında `minDate` filtresini uygulayın. CSV yedek her zaman tüm kayıtları içerir.
 - Alt çekmeceler için `AppSheet` (`src/components/common/app-sheet.tsx`); formu her açılışta sıfırlamak için `key` artırın.
-- Takvim günü: `DayTimeline` — 30 dk'lık **dikey** satırlar, yatay sütun yok; aynı saatteki randevular alt alta tam
-  genişlik kart. Saat etiketi / boş satır → o saate yeni randevu. Veri: `useDayAppointments` (IndexedDB'den, değişince
+- Takvim günü: `DayTimeline` — 30 dk'lık **dikey** satırlar, yatay sütun yok; randevu yalnızca başladığı satırda,
+  aynı saatteki randevular alt alta tam genişlik kart (birden fazlaysa saat etiketinin altında sayı). Saat etiketi / boş satır → o saate yeni randevu. Veri: `useDayAppointments` (IndexedDB'den, değişince
   kendiliğinden yeniden okunur).
 - Randevu formu: `src/components/appointments/` (`AppointmentSheet`, `TimePicker` klavyesiz saat ızgarası,
   `CustomerFields` satır içi öneriler). Klavye: `AppSheet`, Base UI `Drawer.VirtualKeyboardProvider` kullanır; alt

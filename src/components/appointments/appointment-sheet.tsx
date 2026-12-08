@@ -17,15 +17,13 @@ import type {
 } from "@/lib/database.types";
 import { formatTr } from "@/lib/dates";
 import { parseMoney } from "@/lib/format";
-import { minToDbTime, minToHHMM, timeToMin } from "@/lib/time";
+import { autoEndTime, minToDbTime, minToHHMM, timeToMin } from "@/lib/time";
 import { withAlpha } from "@/lib/colors";
 import { formatServiceNames, joinServiceNames, serviceKey, splitServiceNames } from "@/lib/services";
 import { cn } from "@/lib/utils";
 import { CustomerFields } from "./customer-fields";
 import { ServicePicker } from "./service-picker";
 import { TimePicker } from "./time-picker";
-
-const DEFAULT_DURATION = 30;
 
 const STATUS_OPTIONS: { value: AppointmentStatus; label: string }[] = [
   { value: "scheduled", label: "Planlandı" },
@@ -72,11 +70,6 @@ export function AppointmentSheet({
   const [startMin, setStartMin] = useState<number | null>(
     appointment ? timeToMin(appointment.start_time) : presetStartMin,
   );
-  const [durationMin, setDurationMin] = useState(
-    appointment
-      ? timeToMin(appointment.end_time) - timeToMin(appointment.start_time)
-      : DEFAULT_DURATION,
-  );
   const initialCustomer = appointment ? appointment.customer : (presetCustomer ?? null);
   const [customer, setCustomer] = useState<CustomerLite | null>(initialCustomer);
   const [name, setName] = useState(initialCustomer?.full_name ?? "");
@@ -106,7 +99,7 @@ export function AppointmentSheet({
 
   // Seçilebilir personel: aktifler + (düzenlemede) randevunun mevcut personeli pasif olsa bile
   const staffOptions = staff.filter((s) => s.is_active || s.id === appointment?.staff_id);
-  // Aç / kapat. Süre yalnızca üstteki saat seçiciden (kullanıcı kontrolünde) değişir.
+  // Aç / kapat (süre yok: randevu tek bir başlangıç saatine bağlıdır)
   function toggleService(name: string) {
     const key = serviceKey(name);
     const next = selectedServices.some((n) => serviceKey(n) === key)
@@ -139,11 +132,6 @@ export function AppointmentSheet({
       toast.error("En az bir işlem seçin");
       return;
     }
-    const endMin = startMin + durationMin;
-    if (endMin > 24 * 60) {
-      toast.error("Randevu gece yarısını geçemez");
-      return;
-    }
     const depositNum = parseMoney(deposit);
     if (depositNum === null) {
       toast.error("Kapora tutarı geçersiz");
@@ -153,12 +141,13 @@ export function AppointmentSheet({
     setSaving(true);
     try {
       const start = minToDbTime(startMin);
-      const end = endMin === 24 * 60 ? "24:00:00" : minToDbTime(endMin);
+      // Bitiş seçilmez; şema uyumluluğu için otomatik (başlangıç + 30 dk, arayüzde gösterilmez)
+      const end = autoEndTime(startMin);
 
       // 1) Çakışma (yalnızca personel seçiliyse ve iptal değilse) — yerel veriyle, internetsiz de çalışır.
       //    Eşitlemede sunucuda da kontrol edilir; başka cihazdan gelen çakışma Eşitleme listesinde uyarılır.
       if (!force && staffId && status !== "cancelled") {
-        const found = await findLocalConflicts(staffId, date, start, end, appointment?.id ?? null);
+        const found = await findLocalConflicts(staffId, date, start, appointment?.id ?? null);
         if (found.length > 0) {
           setConflicts(found.map((a) => ({ ...a, customerName: a.customer?.full_name ?? null })));
           return;
@@ -253,7 +242,7 @@ export function AppointmentSheet({
           <ul className="mt-1 space-y-0.5 text-amber-100/80">
             {conflicts.map((c) => (
               <li key={c.id} className="truncate tabular-nums">
-                {minToHHMM(timeToMin(c.start_time))}–{minToHHMM(timeToMin(c.end_time))} ·{" "}
+                {minToHHMM(timeToMin(c.start_time))} ·{" "}
                 {c.customerName ?? "Randevu"}
                 {c.service_name ? ` (${formatServiceNames(c.service_name)})` : ""}
               </li>
@@ -355,8 +344,6 @@ export function AppointmentSheet({
           <TimePicker
             startMin={startMin}
             onStartChange={touch(setStartMin)}
-            durationMin={durationMin}
-            onDurationChange={touch(setDurationMin)}
           />
         </section>
 

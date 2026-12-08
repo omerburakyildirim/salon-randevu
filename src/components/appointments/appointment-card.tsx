@@ -24,7 +24,6 @@ export function AppointmentCard({
   showCustomer?: boolean;
 }) {
   const start = timeToMin(a.start_time);
-  const end = timeToMin(a.end_time);
   const color = staff?.color_hex ?? UNASSIGNED_COLOR;
   const cancelled = a.status === "cancelled";
   const completed = a.status === "completed";
@@ -40,11 +39,9 @@ export function AppointmentCard({
     >
       <span className="w-1.5 shrink-0" style={{ backgroundColor: color }} aria-hidden />
       <button type="button" onClick={onEdit} className="min-w-0 flex-1 space-y-1.5 px-3 py-2.5 text-left">
-        {/* Saat · personel · durum */}
+        {/* Saat (yalnızca başlangıç) · personel · durum */}
         <p className="flex items-center gap-2 text-sm tabular-nums">
-          <span className="font-semibold text-foreground">
-            {minToHHMM(start)}–{minToHHMM(end)}
-          </span>
+          <span className="text-base leading-none font-bold text-foreground">{minToHHMM(start)}</span>
           <span className="min-w-0 truncate font-medium" style={{ color: staff ? color : undefined }}>
             {staff?.name ?? <span className="text-muted-foreground">Atanmamış</span>}
           </span>
