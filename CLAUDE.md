@@ -10,7 +10,9 @@ native mobil uygulama hissi veren **Randevu Yönetim PWA'sı**.
 - **Stil & Bileşenler:** Tailwind CSS v4 + shadcn/ui (base-ui tabanlı, `src/components/ui`) + Lucide React ikonları
 - **Tarih:** date-fns, `tr` locale, hafta **Pazartesi** başlar (`weekStartsOn: 1`), **24 saat** formatı (`HH:mm`)
 - **Veritabanı / Auth / Canlı senkron:** Supabase (PostgreSQL + Auth + Realtime `postgres_changes`)
-- **PWA:** `public/manifest.json`, iOS/Android ana ekrana ekleme meta etiketleri, `safe-area-inset` boşlukları
+- **PWA (Local-First):** `public/manifest.json`, sürümlü Service Worker (`/sw.js`), IndexedDB + outbox eşitleme,
+  iOS/Android ana ekrana ekleme meta etiketleri, `safe-area-inset` boşlukları. İnternet haftalarca yoksa da tüm günlük
+  işler çalışır; bağlantı gelince eşitlenir.
 
 ## 2. Arayüz & Tasarım Dili
 Sıradan web sitesi / sıkışık Google Takvim gibi **görünmemeli**; App Store'dan indirilmiş lüks bir mobil uygulama hissi vermeli.
@@ -80,20 +82,40 @@ Fazlar halinde ilerle. Her faz sonunda `npm run build` hatasız geçmeli, kısa 
   ekranlarında `minDate` filtresini uygulayın. CSV yedek her zaman tüm kayıtları içerir.
 - Alt çekmeceler için `AppSheet` (`src/components/common/app-sheet.tsx`); formu her açılışta sıfırlamak için `key` artırın.
 - Takvim günü: `DayTimeline` — 30 dk'lık **dikey** satırlar, yatay sütun yok; aynı saatteki randevular alt alta tam
-  genişlik kart. Saat etiketi / boş satır → o saate yeni randevu. Veri: `useDayAppointments` (gün + realtime +
-  yeniden bağlanınca/ön plana dönünce yeniden çekme).
+  genişlik kart. Saat etiketi / boş satır → o saate yeni randevu. Veri: `useDayAppointments` (IndexedDB'den, değişince
+  kendiliğinden yeniden okunur).
 - Randevu formu: `src/components/appointments/` (`AppointmentSheet`, `TimePicker` klavyesiz saat ızgarası,
   `CustomerFields` satır içi öneriler). Klavye: `AppSheet`, Base UI `Drawer.VirtualKeyboardProvider` kullanır; alt
   aksiyon alanı `--drawer-keyboard-inset` kadar yukarı itilir → "Kaydet" klavye açıkken de görünür. Formlarda
   açılır (absolute) öneri menüsü kullanmayın; öneriler akış içinde (inline) olsun.
 - Randevu kartı tek yerde: `AppointmentCard` (`src/components/appointments/appointment-card.tsx`) — takvim, arama ve
-  müşteri geçmişi aynı kartı kullanır. Randevulara müşteri özeti eklemek için `attachCustomers` (`src/lib/appointments.ts`).
+  müşteri geçmişi aynı kartı kullanır. Randevulara müşteri özeti eklemek için `attachCustomers` (`src/lib/local/queries.ts`).
 - Ara / Uzak: `src/components/search/` (ad/telefon/işlem/not + Yaklaşan/Geçmiş/Tümü/Tarih aralığı, güne göre gruplu,
   en fazla 200 sonuç). Müşteriler: `src/components/customers/` (harf gruplu liste, detay + geçmiş + "Randevu ver").
   Diğer sekmelerden takvime gitmek: `setSelectedDate(date)` + `router.push("/")`.
-- Liste ekranlarında canlı senkron: `useLiveRefresh(name, TABLES, salonId, onChange)` (`src/hooks/use-live-refresh.ts`;
-  `TABLES` modül düzeyinde sabit dizi olmalı). PostgREST `or()` aramalarında kullanıcı metni `sanitizeQuery` ile temizlenir.
+- **Local-First (kesin kural):** ekranlar Supabase'i doğrudan OKUMAZ/YAZMAZ. Hepsi `src/lib/local/` üzerinden:
+  - `db.ts` IndexedDB (`appointments`, `customers`, `services`, `staff`, `profiles`, `outbox_queue`, `conflicts`, `meta`).
+  - Okuma: `useLocalQuery(TABLES, key, fn)` (`src/hooks/use-local-query.ts`; `TABLES` modül düzeyinde sabit) +
+    `queries.ts`. Yerel yazma / eşitleme / realtime / başka sekme değişince kendiliğinden yeniden okur.
+  - Yazma: yalnızca `mutations.ts` (`saveAppointment`, `saveCustomer`, `deleteX`…): satır + outbox işlemi TEK IDB
+    işleminde; yeni kayıtlar `newId()` (crypto.randomUUID) ile kalıcı UUID alır. `outbox.ts` kuyruğu birleştirir
+    (insert+update → insert, insert+delete → hiç, update+update → ilk `base_updated_at` korunur).
+  - `sync-engine.ts`: FIFO gönderim + exponential backoff; randevu update/delete `updated_at = base` koşuluyla gider
+    (değişmişse `stale` çakışma). Ret / çakışma kuyruğu kilitlemez → `conflicts` deposu, Eşitleme çekmecesinde
+    çözülür (`SyncSheet`). Pull: tam çekim, bekleyen kayıtların yerel sürümü korunur. Realtime olayları IDB'ye yazılır.
+  - RLS'in "0 satır" sessiz reddi motorda yakalanır (yeniden okunup `rejected`/`deleted`/`stale` olarak listelenir).
+  - Yalnızca Server Action'lar (hesap aç, şifre, pasif/aktif, başkasının görünen adı) çevrimiçi gerekir: `runOnline()`.
+  - Oturum: `session.ts` yerel görüntü (user_id, salon_id, role, display_name, email) — çevrimdışı açılış ve rol
+    kontrolü bundan; Auth'a ulaşılamaması `/login`'e ATMAZ (proxy de çerez varsa geçirir). Yalnızca "Çıkış yap" siler
+    (`deleteLocalDatabase`). Süresi dolan oturum: üst barda "Giriş yap" → `/login?reauth=1`, yerel veri korunur.
+  - Durum: `useSyncState()`; üst barda `SyncStatusBar` (PageHeader + takvim başlığı). JSON yedek: `LocalBackupCard`
+    (Yönetim + Hesabım), `backup.ts` — içe aktarma birleştirir, bekleyen işlemleri bu cihazın kuyruğuna ekler.
+- **Service Worker:** `src/app/sw.js/route.ts` + `src/lib/pwa/sw-source.ts` (sürüm = `APP_BUILD`, `next.config.ts`
+  üretir; sayfada `<meta name="app-build">`). Tüm rotalar + JS/CSS/font/ikon önbellekte; sayfalar önce önbellekten.
+  Yeni deploy → yeni SW → eski önbellek silinir; `ServiceWorkerRegister` arka planda sessizce yeniler. Yeni rota
+  eklerseniz `SW_ROUTES`'a ekleyin. `public/sw.js` YOK (rota işleyicisi servis eder).
 - CSV yedek: `BackupCard` (Yönetim) + `src/lib/csv.ts` — `;` ayırıcı, UTF-8 BOM (Türkçe Excel), iOS'ta paylaşım sayfası.
+  Yerel veritabanından alınır (internetsiz de).
 - Tipler: `src/lib/database.types.ts` (şemayla senkron tut; şema değişirse ikisini birlikte güncelle).
 - Ortam değişkenleri: `.env.local` → `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (örnek: `.env.example`).
   Sunucuya özel: `SUPABASE_SERVICE_ROLE_KEY` (yalnızca `src/lib/supabase/admin.ts` → Server Action; asla `NEXT_PUBLIC_` değil).
@@ -112,8 +134,8 @@ Fazlar halinde ilerle. Her faz sonunda `npm run build` hatasız geçmeli, kısa 
     tetikleyicisi istemciden gelen id/role/salon_id/is_active değişikliğini reddeder (service role muaf). RLS bölümü ilgili tablolardaki **tüm** politikaları silip yeniden kurar —
     izin verici politikalar VEYA ile birleştiği için artık politika bırakma. staff rolü salons/profiles/staff/services
     tablolarında yalnızca SELECT yapar; customers + appointments herkese açık (ortak takvim).
-  - Supabase'de RLS'in engellediği UPDATE/DELETE **hata döndürmez, 0 satır etkiler**. Her yazmada `.select()` ile dönen
-    satırı kontrol et (`.single()` veya `data.length`); asla "başarılı" varsayma.
+  - Supabase'de RLS'in engellediği UPDATE/DELETE **hata döndürmez, 0 satır etkiler**. Doğrudan Supabase yazması yapan
+    her kod (eşitleme motoru, Server Action) `.select()` ile dönen satırı kontrol eder; asla "başarılı" varsayma.
   - `/yonetim` yalnızca admin/patron: alt menüde sekme gizli (staff'a `/hesap` "Hesabım" gösterilir), `src/lib/supabase/proxy.ts`
     sunucuda yönlendirir, `AdminScreen` istemcide de `/`'a gönderir. Asıl sınır RLS + Server Action'lardır.
 - **Ortak takvim:** tüm aktif kullanıcılar müşteri ve randevuların tamamını görür, ekler, düzenler; herhangi bir aktif

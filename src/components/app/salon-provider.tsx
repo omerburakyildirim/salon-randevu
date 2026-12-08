@@ -7,13 +7,27 @@ import {
   useEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { useRouter } from "next/navigation";
-import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
-import { createClient } from "@/lib/supabase/client";
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
+import { useLocalQuery } from "@/hooks/use-local-query";
 import type { Profile, ProfileRole, Salon, Service, Staff } from "@/lib/database.types";
+import { deleteLocalDatabase, getAll, getMeta, requestPersistentStorage, setMeta, type StoreName } from "@/lib/local/db";
+import { patchLocalRow, putServerRows } from "@/lib/local/mutations";
+import {
+  clearSession,
+  profileFromSession,
+  readSession,
+  sessionFromProfile,
+  subscribeSession,
+  writeSession,
+  type SessionSnapshot,
+} from "@/lib/local/session";
+import { markSigningOut, startSyncEngine, stopSyncEngine, syncNow, useSyncState } from "@/lib/local/sync-engine";
 import { isManagerRole } from "@/lib/roles";
+import { createClient } from "@/lib/supabase/client";
 
 type Status = "loading" | "ready" | "no-salon" | "inactive" | "error";
 
@@ -38,10 +52,8 @@ type SalonContextValue = {
   /** Yalnızca aktif personel */
   activeStaff: Staff[];
   services: Service[];
+  /** Sunucunun onayladığı personel satırını (Server Action sonucu) yerel veritabanına yazar */
   upsertStaffLocal: (row: Staff) => void;
-  removeStaffLocal: (id: string) => void;
-  upsertServiceLocal: (row: Service) => void;
-  removeServiceLocal: (id: string) => void;
   reload: () => void;
   signOut: () => Promise<void>;
 };
@@ -50,186 +62,244 @@ const SalonContext = createContext<SalonContextValue | null>(null);
 
 const sortStaff = (list: Staff[]) =>
   [...list].sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, "tr"));
-const sortServices = (list: Service[]) =>
-  [...list].sort((a, b) => a.name.localeCompare(b.name, "tr"));
+const sortServices = (list: Service[]) => [...list].sort((a, b) => a.name.localeCompare(b.name, "tr"));
 
-function upsertBy<T extends { id: string }>(list: T[], row: T) {
-  const i = list.findIndex((x) => x.id === row.id);
-  if (i === -1) return [...list, row];
-  const next = [...list];
-  next[i] = row;
-  return next;
+const CATALOG_TABLES: readonly StoreName[] = ["staff", "services", "profiles", "meta"];
+
+type Catalog = {
+  staff: Staff[];
+  services: Service[];
+  profiles: Profile[];
+  salon: Salon | null;
+  lastPullAt: number | null;
+};
+
+async function loadCatalog(): Promise<Catalog> {
+  const [staff, services, profiles, salon, lastPullAt] = await Promise.all([
+    getAll("staff"),
+    getAll("services"),
+    getAll("profiles"),
+    getMeta<Salon>("salon"),
+    getMeta<number>("lastPullAt"),
+  ]);
+  return {
+    staff: sortStaff(staff),
+    services: sortServices(services),
+    profiles,
+    salon: salon ?? null,
+    lastPullAt: lastPullAt ?? null,
+  };
 }
 
+const sameSnapshot = (a: SessionSnapshot, b: SessionSnapshot) =>
+  a.user_id === b.user_id &&
+  a.salon_id === b.salon_id &&
+  a.role === b.role &&
+  a.display_name === b.display_name &&
+  a.full_name === b.full_name &&
+  a.is_active === b.is_active;
+
+/**
+ * Oturum + salon kataloğu (Local-First).
+ *
+ * Açılış: yerel oturum görüntüsü varsa uygulama İNTERNETSİZ de hemen açılır; kimlik ve rol bu görüntüden,
+ * veriler IndexedDB'den gelir. Supabase'e ulaşılamaması ya da token yenilenememesi kullanıcıyı ASLA
+ * /login'e atmaz (eşitleme durur, üst barda "Oturumu yenile" görünür). Görüntü yoksa (bu cihazda ilk giriş)
+ * çevrimiçi doğrulanır. Yalnızca "Çıkış yap" yerel oturumu ve verileri siler.
+ */
 export function SalonProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
-  const supabase = createClient();
+  const session = useSyncExternalStore(subscribeSession, readSession, () => undefined);
+  const sync = useSyncState();
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [bootKey, setBootKey] = useState(0);
 
-  const [status, setStatus] = useState<Status>("loading");
-  const [error, setError] = useState<string | null>(null);
-  const [userEmail, setUserEmail] = useState<string | null>(null);
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [salon, setSalon] = useState<Salon | null>(null);
-  const [staff, setStaff] = useState<Staff[]>([]);
-  const [services, setServices] = useState<Service[]>([]);
-  const [memberRoles, setMemberRoles] = useState<Record<string, ProfileRole>>({});
-  const [memberNames, setMemberNames] = useState<Record<string, string>>({});
-  const [reloadKey, setReloadKey] = useState(0);
-
-  // İlk yükleme: kullanıcı → profil → salon + katalog
+  // Bu cihazda ilk giriş: oturumu ve profili sunucudan doğrula, yerel görüntüyü oluştur
   useEffect(() => {
+    if (session !== null) return;
     let cancelled = false;
-
-    (async () => {
-      const { data: userData } = await supabase.auth.getUser();
-      const user = userData.user;
-      if (cancelled) return;
-      if (!user) {
-        router.replace("/login");
-        return;
+    void (async () => {
+      const supabase = createClient();
+      try {
+        const { data, error } = await supabase.auth.getUser();
+        if (cancelled) return;
+        if (!data.user) {
+          if (!navigator.onLine || (error && isAuthRetryableFetchError(error))) {
+            setBootError("İlk açılış için internet bağlantısı gerekli. Bağlanınca tekrar deneyin.");
+            return;
+          }
+          router.replace("/login");
+          return;
+        }
+        const { data: prof, error: profErr } = await supabase
+          .from("profiles")
+          .select("*")
+          .eq("id", data.user.id)
+          .maybeSingle();
+        if (cancelled) return;
+        if (profErr) throw profErr;
+        const snapshot: SessionSnapshot = prof
+          ? sessionFromProfile(prof, data.user.email ?? null)
+          : {
+              user_id: data.user.id,
+              email: data.user.email ?? null,
+              salon_id: null,
+              role: "staff",
+              display_name: null,
+              full_name: null,
+              is_active: true,
+              saved_at: new Date().toISOString(),
+            };
+        // Cihazda başka bir salonun verisi kaldıysa temizle
+        const previousSalon = await getMeta<string>("salonId").catch(() => undefined);
+        if (previousSalon && previousSalon !== snapshot.salon_id) await deleteLocalDatabase();
+        if (!cancelled) writeSession(snapshot);
+      } catch (err) {
+        if (!cancelled) setBootError(err instanceof Error ? err.message : "Bağlantı kurulamadı.");
       }
-      setUserEmail(user.email ?? null);
-
-      const { data: prof, error: profErr } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", user.id)
-        .maybeSingle();
-      if (cancelled) return;
-      if (profErr) {
-        setError(profErr.message);
-        setStatus("error");
-        return;
-      }
-      setProfile(prof);
-      if (prof && !prof.is_active) {
-        setStatus("inactive");
-        return;
-      }
-      if (!prof?.salon_id) {
-        setStatus("no-salon");
-        return;
-      }
-
-      const [salonRes, staffRes, servicesRes, membersRes] = await Promise.all([
-        supabase.from("salons").select("*").eq("id", prof.salon_id).maybeSingle(),
-        supabase.from("staff").select("*"),
-        supabase.from("services").select("*"),
-        supabase.from("profiles").select("id, role, display_name, full_name"),
-      ]);
-      if (cancelled) return;
-      const firstErr = salonRes.error ?? staffRes.error ?? servicesRes.error;
-      if (firstErr) {
-        setError(firstErr.message);
-        setStatus("error");
-        return;
-      }
-      setSalon(salonRes.data);
-      setStaff(sortStaff(staffRes.data ?? []));
-      setServices(sortServices(servicesRes.data ?? []));
-      setMemberRoles(Object.fromEntries((membersRes.data ?? []).map((m) => [m.id, m.role])));
-      setMemberNames(
-        Object.fromEntries((membersRes.data ?? []).map((m) => [m.id, m.display_name || m.full_name || ""])),
-      );
-      setStatus("ready");
     })();
-
     return () => {
       cancelled = true;
     };
-  }, [supabase, router, reloadKey]);
+  }, [session, router, bootKey]);
 
-  // Canlı senkron: personel ve işlem listeleri (diğer telefonlardaki değişiklikler)
-  // RLS, INSERT/UPDATE olaylarını yalnızca kendi salonumuza süzer; DELETE olayında yalnızca id gelir.
-  const salonId = profile?.salon_id ?? null;
+  // Eşitleme motoru: aktif ve salona bağlı oturumda çalışır
+  const userId = session?.user_id ?? null;
+  const salonId = session?.is_active ? (session.salon_id ?? null) : null;
   useEffect(() => {
-    if (!salonId) return;
+    if (!userId || !salonId) return;
+    requestPersistentStorage();
+    void setMeta("salonId", salonId).catch(() => {});
+    const stop = startSyncEngine({ userId, salonId });
+    return stop;
+  }, [userId, salonId]);
 
-    const onStaff = (p: RealtimePostgresChangesPayload<Staff>) => {
-      if (p.eventType === "DELETE") {
-        const id = (p.old as Partial<Staff>).id;
-        if (id) setStaff((list) => list.filter((s) => s.id !== id));
-      } else if (p.new.salon_id === salonId) {
-        setStaff((list) => sortStaff(upsertBy(list, p.new)));
-      }
-    };
-    const onService = (p: RealtimePostgresChangesPayload<Service>) => {
-      if (p.eventType === "DELETE") {
-        const id = (p.old as Partial<Service>).id;
-        if (id) setServices((list) => list.filter((s) => s.id !== id));
-      } else if (p.new.salon_id === salonId) {
-        setServices((list) => sortServices(upsertBy(list, p.new)));
-      }
-    };
-
-    const channel = supabase
-      .channel(`catalog:${salonId}`)
-      .on<Staff>("postgres_changes", { event: "*", schema: "public", table: "staff" }, onStaff)
-      .on<Service>("postgres_changes", { event: "*", schema: "public", table: "services" }, onService)
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [supabase, salonId]);
-
-  // Erişimi kapatılan eleman: uygulama ön plana dönünce hesabın hâlâ aktif olduğunu doğrula
-  const profileId = profile?.id ?? null;
+  // Sunucudaki kendi profilimiz değiştiyse (rol, ad, pasiflik, salon) yerel görüntüyü güncelle
+  const me = sync.me;
   useEffect(() => {
-    if (!profileId) return;
-    const check = async () => {
-      if (document.visibilityState !== "visible") return;
-      const { data } = await supabase.from("profiles").select("is_active").eq("id", profileId).maybeSingle();
-      if (data && !data.is_active) setStatus("inactive");
-    };
-    document.addEventListener("visibilitychange", check);
-    return () => document.removeEventListener("visibilitychange", check);
-  }, [supabase, profileId]);
+    if (!me || !session || me.id !== session.user_id) return;
+    const next = sessionFromProfile(me, session.email);
+    if (sameSnapshot(next, session)) return;
+    void (async () => {
+      if (session.salon_id && next.salon_id && next.salon_id !== session.salon_id) {
+        stopSyncEngine();
+        await deleteLocalDatabase();
+      }
+      writeSession(next);
+    })();
+  }, [me, session]);
 
-  const upsertStaffLocal = useCallback(
-    (row: Staff) => setStaff((list) => sortStaff(upsertBy(list, row))),
+  const catalog = useLocalQuery(CATALOG_TABLES, salonId, loadCatalog);
+  const data = catalog.data;
+
+  const profile = useMemo<Profile | null>(() => {
+    if (!session) return null;
+    const base = profileFromSession(session);
+    const own = data?.profiles.find((p) => p.id === session.user_id);
+    // Rol / salon / aktiflik her zaman oturum görüntüsünden (sunucu onaylı); ad yerelden (iyimser)
+    return own ? { ...base, display_name: own.display_name, full_name: own.full_name, created_at: own.created_at } : base;
+  }, [session, data]);
+
+  const memberRoles = useMemo(
+    () => Object.fromEntries((data?.profiles ?? []).map((p) => [p.id, p.role])) as Record<string, ProfileRole>,
+    [data],
+  );
+  const memberNames = useMemo(
+    () => Object.fromEntries((data?.profiles ?? []).map((p) => [p.id, p.display_name || p.full_name || ""])),
+    [data],
+  );
+
+  let status: Status;
+  let error: string | null = null;
+  if (session === undefined) status = "loading";
+  else if (session === null) {
+    status = bootError ? "error" : "loading";
+    error = bootError;
+  } else if (!session.is_active || sync.access === "inactive") status = "inactive";
+  else if (!session.salon_id || sync.access === "no-salon") status = "no-salon";
+  else if (!data) status = catalog.error ? "error" : "loading";
+  else if (data.lastPullAt === null) {
+    // Bu cihazda henüz hiç veri yok: ilk eşitlemeyi bekle
+    if (!sync.online && !sync.pulling) {
+      status = "error";
+      error = "İlk eşitleme için internet bağlantısı gerekli. Bağlanınca veriler bu cihaza indirilir ve sonra internetsiz de çalışır.";
+    } else if (sync.lastError && !sync.pulling) {
+      status = "error";
+      error = sync.lastError;
+    } else status = "loading";
+  } else status = "ready";
+  if (status === "error" && !error) error = catalog.error?.message ?? null;
+
+  // Giriş yapılmış ve hazır: tüm sayfaları çevrimdışı kullanım için önbelleğe aldır (SW)
+  useEffect(() => {
+    if (status !== "ready" || !navigator.onLine || !("serviceWorker" in navigator)) return;
+    void navigator.serviceWorker.ready.then((reg) => reg.active?.postMessage({ type: "warm" })).catch(() => {});
+  }, [status]);
+
+  const upsertStaffLocal = useCallback((row: Staff) => void putServerRows("staff", [row]), []);
+
+  const setMemberRole = useCallback(
+    (profileId: string, role: ProfileRole) => {
+      const existing = data?.profiles.find((p) => p.id === profileId);
+      void putServerRows("profiles", [
+        existing
+          ? { ...existing, role }
+          : {
+              id: profileId,
+              salon_id: session?.salon_id ?? null,
+              role,
+              full_name: null,
+              display_name: null,
+              is_active: true,
+              created_at: new Date().toISOString(),
+            },
+      ]);
+    },
+    [data, session],
+  );
+  const setMemberName = useCallback(
+    (profileId: string, name: string) => void patchLocalRow("profiles", profileId, { display_name: name }),
     [],
   );
-  const removeStaffLocal = useCallback(
-    (id: string) => setStaff((list) => list.filter((s) => s.id !== id)),
-    [],
-  );
-  const upsertServiceLocal = useCallback(
-    (row: Service) => setServices((list) => sortServices(upsertBy(list, row))),
-    [],
-  );
-  const removeServiceLocal = useCallback(
-    (id: string) => setServices((list) => list.filter((s) => s.id !== id)),
-    [],
-  );
+
   const reload = useCallback(() => {
-    setStatus("loading");
-    setReloadKey((k) => k + 1);
+    setBootError(null);
+    setBootKey((k) => k + 1);
+    void syncNow();
   }, []);
 
   const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
-    router.replace("/login");
-    router.refresh();
-  }, [supabase, router]);
+    markSigningOut();
+    stopSyncEngine();
+    const supabase = createClient();
+    // Sunucu oturumunu kapatmayı dene (çevrimdışıysa beklemeden geç), yereli her durumda kapat
+    try {
+      await Promise.race([supabase.auth.signOut(), new Promise((r) => setTimeout(r, 4000))]);
+    } catch {
+      // çevrimdışı
+    }
+    try {
+      await supabase.auth.signOut({ scope: "local" });
+    } catch {
+      // zaten kapalı
+    }
+    clearSession();
+    await deleteLocalDatabase();
+    // Tam yeniden yükleme: bellekteki tüm durum (motor, önbellekler) sıfırlansın
+    window.location.replace("/login");
+  }, []);
 
+  const staff = useMemo(() => data?.staff ?? [], [data]);
+  const services = useMemo(() => data?.services ?? [], [data]);
   const activeStaff = useMemo(() => staff.filter((s) => s.is_active), [staff]);
   const isAdmin = profile?.role === "admin";
   const isManager = isManagerRole(profile?.role);
-  const setMemberRole = useCallback(
-    (profileId: string, role: ProfileRole) => setMemberRoles((prev) => ({ ...prev, [profileId]: role })),
-    [],
-  );
-  const setMemberName = useCallback(
-    (profileId: string, name: string) => setMemberNames((prev) => ({ ...prev, [profileId]: name })),
-    [],
-  );
 
   const value = useMemo<SalonContextValue>(
     () => ({
       status,
       error,
-      userEmail,
+      userEmail: session?.email ?? null,
       profile,
       isAdmin,
       isManager,
@@ -237,21 +307,18 @@ export function SalonProvider({ children }: { children: ReactNode }) {
       setMemberRole,
       memberNames,
       setMemberName,
-      salon,
+      salon: data?.salon ?? null,
       staff,
       activeStaff,
       services,
       upsertStaffLocal,
-      removeStaffLocal,
-      upsertServiceLocal,
-      removeServiceLocal,
       reload,
       signOut,
     }),
     [
       status,
       error,
-      userEmail,
+      session,
       profile,
       isAdmin,
       isManager,
@@ -259,14 +326,11 @@ export function SalonProvider({ children }: { children: ReactNode }) {
       setMemberRole,
       memberNames,
       setMemberName,
-      salon,
+      data,
       staff,
       activeStaff,
       services,
       upsertStaffLocal,
-      removeStaffLocal,
-      upsertServiceLocal,
-      removeServiceLocal,
       reload,
       signOut,
     ],

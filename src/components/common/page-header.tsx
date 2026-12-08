@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
+import { SyncStatusBar } from "@/components/sync/sync-status-bar";
 
-/** Sekme sayfaları için yapışkan, bulanık arka planlı başlık */
+/** Sekme sayfaları için yapışkan, bulanık arka planlı başlık (altında eşitleme durumu) */
 export function PageHeader({
   title,
   subtitle,
@@ -19,6 +20,7 @@ export function PageHeader({
         </div>
         {action}
       </div>
+      <SyncStatusBar />
     </header>
   );
 }

@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
+import { clearSession, readSession } from "@/lib/local/session";
 
 function translateAuthError(message: string) {
   const m = message.toLowerCase();
@@ -44,7 +45,7 @@ export function LoginForm() {
 
     setLoading(true);
     const supabase = createClient();
-    const { error: signInError } = await supabase.auth.signInWithPassword({
+    const { data, error: signInError } = await supabase.auth.signInWithPassword({
       email: email.trim(),
       password,
     });
@@ -54,6 +55,11 @@ export function LoginForm() {
       setLoading(false);
       return;
     }
+
+    // Oturum yenileme (aynı kullanıcı): yerel veri ve bekleyen işlemler korunur.
+    // Farklı hesap: yerel oturum görüntüsü yeniden kurulur (başka salonun verisi açılışta temizlenir).
+    const previous = readSession();
+    if (previous && previous.user_id !== data.user?.id) clearSession();
 
     toast.success("Hoş geldiniz");
     router.replace("/");

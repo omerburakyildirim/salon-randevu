@@ -1,67 +1,35 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronRight, Search, UserPlus, Users, X } from "lucide-react";
-import { toast } from "sonner";
 import { useCalendar } from "@/components/app/calendar-provider";
-import { useSalon } from "@/components/app/salon-provider";
 import { AppointmentSheet } from "@/components/appointments/appointment-sheet";
 import { EmptyState } from "@/components/common/empty-state";
 import { PageHeader } from "@/components/common/page-header";
-import { useLiveRefresh } from "@/hooks/use-live-refresh";
+import { useLocalQuery } from "@/hooks/use-local-query";
 import type { Customer, CustomerLite } from "@/lib/database.types";
-import { createClient } from "@/lib/supabase/client";
+import type { StoreName } from "@/lib/local/db";
+import { allCustomers } from "@/lib/local/queries";
 import { CustomerSheet } from "./customer-sheet";
 
-const PAGE = 1000;
-const LIVE_TABLES = ["customers"] as const;
+const LIVE_TABLES: readonly StoreName[] = ["customers"];
 
 const fold = (s: string) => s.toLocaleLowerCase("tr");
-const byName = (a: Customer, b: Customer) => a.full_name.localeCompare(b.full_name, "tr");
 
 type CustomerSheetState = { open: boolean; key: number; customer: Customer | null };
 type AppointmentSheetState = { open: boolean; key: number; customer: CustomerLite | null };
 
 /** Müşteri listesi (harf gruplu, anlık filtre) → detay: bilgiler, randevu geçmişi, "Randevu ver". */
 export function CustomersScreen() {
-  const supabase = createClient();
   const router = useRouter();
-  const { profile } = useSalon();
   const { today, setSelectedDate } = useCalendar();
 
-  const [customers, setCustomers] = useState<Customer[] | null>(null);
-  const [reload, setReload] = useState(0);
+  // Yerel veritabanından; başka cihazdaki değişiklikler eşitlenince kendiliğinden yenilenir
+  const customers = useLocalQuery(LIVE_TABLES, "all", allCustomers).data ?? null;
   const [text, setText] = useState("");
   const [sheet, setSheet] = useState<CustomerSheetState>({ open: false, key: 0, customer: null });
   const [apptSheet, setApptSheet] = useState<AppointmentSheetState>({ open: false, key: 0, customer: null });
-
-  useLiveRefresh("customers", LIVE_TABLES, profile?.salon_id ?? null, () => setReload((r) => r + 1));
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const all: Customer[] = [];
-      for (let from = 0; ; from += PAGE) {
-        const { data, error } = await supabase
-          .from("customers")
-          .select("*")
-          .order("full_name")
-          .range(from, from + PAGE - 1);
-        if (cancelled) return;
-        if (error) {
-          toast.error("Müşteriler yüklenemedi", { description: error.message });
-          break;
-        }
-        all.push(...data);
-        if (data.length < PAGE) break;
-      }
-      if (!cancelled) setCustomers(all.sort(byName));
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [supabase, reload]);
 
   const filtered = useMemo(() => {
     if (!customers) return [];
@@ -96,9 +64,6 @@ export function CustomersScreen() {
     router.push("/");
   }
 
-  function upsertLocal(row: Customer) {
-    setCustomers((prev) => prev && [...prev.filter((c) => c.id !== row.id), row].sort(byName));
-  }
 
   return (
     <>
@@ -209,8 +174,8 @@ export function CustomersScreen() {
         onOpenChange={(open) => setSheet((s) => ({ ...s, open }))}
         customer={sheet.customer}
         today={today}
-        onSaved={upsertLocal}
-        onDeleted={(id) => setCustomers((prev) => prev && prev.filter((c) => c.id !== id))}
+        onSaved={() => {}}
+        onDeleted={() => {}}
         onNewAppointment={(c) => {
           setSheet((s) => ({ ...s, open: false }));
           setApptSheet((s) => ({

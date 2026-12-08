@@ -1,14 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { BadgeCheck, Phone, User, UserPlus, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { createClient } from "@/lib/supabase/client";
+import { useLocalQuery } from "@/hooks/use-local-query";
 import type { CustomerLite } from "@/lib/database.types";
-import { sanitizeQuery as sanitize } from "@/lib/search";
+import type { StoreName } from "@/lib/local/db";
+import { allCustomers, toLite } from "@/lib/local/queries";
 import { cn } from "@/lib/utils";
 
 type Query = { text: string; field: "name" | "phone" };
+
+const TABLES: readonly StoreName[] = ["customers"];
+const MAX_SUGGESTIONS = 5;
+const fold = (v: string) => v.toLocaleLowerCase("tr");
+const digitsOf = (v: string) => v.replace(/\D/g, "");
 
 /**
  * Müşteri adı + telefon. Ad (2+ harf) veya telefon (4+ rakam) yazılırken kayıtlı müşteriler
@@ -30,29 +36,10 @@ export function CustomerFields({
   onPhoneChange: (v: string) => void;
   onSelect: (c: CustomerLite | null) => void;
 }) {
-  const supabase = createClient();
   const [query, setQuery] = useState<Query | null>(null);
-  const [results, setResults] = useState<{ for: Query; items: CustomerLite[] } | null>(null);
   const phoneRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!query) return;
-    const q = sanitize(query.text);
-    const id = window.setTimeout(async () => {
-      const filter =
-        query.field === "phone"
-          ? `phone.ilike.%${q.replace(/\D/g, "")}%`
-          : `full_name.ilike.%${q}%,phone.ilike.%${q}%`;
-      const { data } = await supabase
-        .from("customers")
-        .select("id, full_name, phone")
-        .or(filter)
-        .order("full_name")
-        .limit(5);
-      setResults({ for: query, items: data ?? [] });
-    }, 180);
-    return () => window.clearTimeout(id);
-  }, [query, supabase]);
+  // Tüm müşteriler yerel veritabanından (internetsiz de öneri gelir)
+  const { data: customers } = useLocalQuery(TABLES, "all", allCustomers);
 
   function changeName(v: string) {
     onNameChange(v);
@@ -75,7 +62,17 @@ export function CustomerFields({
     (document.activeElement as HTMLElement | null)?.blur(); // klavyeyi kapat, form görünür kalsın
   }
 
-  const suggestions = query && results?.for === query ? results.items : [];
+  const suggestions = useMemo<CustomerLite[]>(() => {
+    if (!query || !customers) return [];
+    const text = fold(query.text.trim());
+    const digits = digitsOf(text);
+    const matches = customers.filter((c) => {
+      const phone = c.phone ? digitsOf(c.phone) : "";
+      if (query.field === "phone") return digits.length > 0 && phone.includes(digits);
+      return fold(c.full_name).includes(text) || (digits.length >= 3 && phone.includes(digits));
+    });
+    return matches.slice(0, MAX_SUGGESTIONS).map(toLite);
+  }, [query, customers]);
   const exact = suggestions.some(
     (c) => c.full_name.toLocaleLowerCase("tr") === name.trim().toLocaleLowerCase("tr"),
   );

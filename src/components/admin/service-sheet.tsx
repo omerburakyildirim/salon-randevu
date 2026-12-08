@@ -4,11 +4,10 @@ import { useState, type FormEvent } from "react";
 import { Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppSheet } from "@/components/common/app-sheet";
-import { useSalon } from "@/components/app/salon-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { createClient } from "@/lib/supabase/client";
+import { deleteService, saveService } from "@/lib/local/mutations";
 import type { Service } from "@/lib/database.types";
 import { formatDuration, parseMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -25,8 +24,6 @@ export function ServiceSheet({
   onOpenChange: (open: boolean) => void;
   service: Service | null;
 }) {
-  const supabase = createClient();
-  const { upsertServiceLocal, removeServiceLocal } = useSalon();
   const isEdit = service !== null;
 
   const [name, setName] = useState(service?.name ?? "");
@@ -51,16 +48,14 @@ export function ServiceSheet({
 
     setSaving(true);
     const payload = { name: trimmed, default_duration_min: durationNum, default_price: priceNum };
-    const result = isEdit
-      ? await supabase.from("services").update(payload).eq("id", service.id).select().single()
-      : await supabase.from("services").insert(payload).select().single();
-    setSaving(false);
-
-    if (result.error) {
-      toast.error("Kaydedilemedi", { description: result.error.message });
+    try {
+      await saveService(isEdit ? service.id : null, payload);
+    } catch (err) {
+      toast.error("Kaydedilemedi", { description: err instanceof Error ? err.message : String(err) });
       return;
+    } finally {
+      setSaving(false);
     }
-    upsertServiceLocal(result.data);
     toast.success(isEdit ? "İşlem güncellendi" : `${trimmed} eklendi`);
     onOpenChange(false);
   }
@@ -72,14 +67,14 @@ export function ServiceSheet({
       return;
     }
     setSaving(true);
-    // RLS engellerse Supabase hata DÖNMEZ, 0 satır siler → silinen satırı geri isteyip doğrula
-    const { data: deleted, error } = await supabase.from("services").delete().eq("id", service.id).select("id");
-    setSaving(false);
-    if (error || !deleted?.length) {
-      toast.error("Silinemedi", { description: error?.message ?? "Bu işlem için yetkiniz yok." });
+    try {
+      await deleteService(service.id);
+    } catch (err) {
+      toast.error("Silinemedi", { description: err instanceof Error ? err.message : String(err) });
       return;
+    } finally {
+      setSaving(false);
     }
-    removeServiceLocal(service.id);
     toast.success(`${service.name} silindi`);
     onOpenChange(false);
   }

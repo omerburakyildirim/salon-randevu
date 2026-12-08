@@ -11,6 +11,7 @@ import { CalendarHeader } from "./calendar-header";
 import { DateStrip } from "./date-strip";
 import { DayTimeline } from "./day-timeline";
 import { StaffFilter } from "./staff-filter";
+import { SyncStatusBar } from "@/components/sync/sync-status-bar";
 
 type SheetState = {
   open: boolean;
@@ -20,9 +21,9 @@ type SheetState = {
 };
 
 export function CalendarScreen() {
-  const { profile, activeStaff } = useSalon();
+  const { activeStaff } = useSalon();
   const { today, selectedDate, setSelectedDate, staffFilter } = useCalendar();
-  const day = useDayAppointments(selectedDate, profile?.salon_id ?? null);
+  const day = useDayAppointments(selectedDate);
 
   const [sheet, setSheet] = useState<SheetState>({
     open: false,
@@ -43,6 +44,7 @@ export function CalendarScreen() {
     <>
       <header className="sticky top-0 z-30 border-b border-border/60 bg-background/85 pt-safe pb-3 backdrop-blur-xl">
         <CalendarHeader />
+        <SyncStatusBar />
         <div className="space-y-2.5">
           <DateStrip />
           <StaffFilter />
@@ -85,8 +87,6 @@ export function CalendarScreen() {
           defaultDate={selectedDate}
           presetStartMin={sheet.presetStartMin}
           defaultStaffId={filterIsStaff ? staffFilter : null}
-          onSaved={day.upsertLocal}
-          onDeleted={day.removeLocal}
           onShowDate={setSelectedDate}
         />
       )}

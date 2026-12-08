@@ -27,7 +27,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { createClient } from "@/lib/supabase/client";
+import { deleteStaff, saveStaff } from "@/lib/local/mutations";
+import { runOnline } from "@/lib/online-action";
 import { nextStaffColor, STAFF_COLORS, withAlpha } from "@/lib/colors";
 import type { Staff } from "@/lib/database.types";
 import { formatTr } from "@/lib/dates";
@@ -53,7 +54,6 @@ export function StaffSheet({
   onOpenChange: (open: boolean) => void;
   staff: Staff | null;
 }) {
-  const supabase = createClient();
   const {
     staff: allStaff,
     profile,
@@ -62,7 +62,6 @@ export function StaffSheet({
     memberNames,
     setMemberName,
     upsertStaffLocal,
-    removeStaffLocal,
   } = useSalon();
   const isEdit = staff !== null;
   const hasAccount = Boolean(staff?.profile_id);
@@ -101,9 +100,10 @@ export function StaffSheet({
   useEffect(() => {
     if (!staff?.profile_id) return;
     let cancelled = false;
-    void getStaffAccount(staff.id).then((res) => {
+    void runOnline(() => getStaffAccount(staff.id)).then((res) => {
       if (cancelled) return;
-      if (!res.ok)
+      // Çevrimdışıyken e-posta gösterilemez; sessizce geç
+      if (!res.ok && navigator.onLine)
         toast.error("Hesap bilgisi alınamadı", { description: res.error });
       setAccount(res.ok ? res.data : null);
     });
@@ -136,13 +136,16 @@ export function StaffSheet({
         return;
       }
       setSaving(true);
-      const res = await createStaffAccount({
-        fullName: trimmed,
-        email,
-        password,
-        color,
-        existingStaffId: staff?.id ?? null,
-      });
+      // Hesaplı personel sunucu tarafında oluşur (Auth) → internet gerekli
+      const res = await runOnline(() =>
+        createStaffAccount({
+          fullName: trimmed,
+          email,
+          password,
+          color,
+          existingStaffId: staff?.id ?? null,
+        }),
+      );
       setSaving(false);
       if (!res.ok) {
         toast.error("Hesap oluşturulamadı", { description: res.error });
@@ -158,43 +161,37 @@ export function StaffSheet({
     }
 
     setSaving(true);
-    const result = isEdit
-      ? await supabase
-          .from("staff")
-          .update({ name: trimmed, color_hex: color.toUpperCase() })
-          .eq("id", staff.id)
-          .select()
-          .single()
-      : await supabase
-          .from("staff")
-          .insert({
-            name: trimmed,
-            color_hex: color.toUpperCase(),
-            sort_order:
-              allStaff.reduce((m, s) => Math.max(m, s.sort_order), -1) + 1,
-          })
-          .select()
-          .single();
-    setSaving(false);
-    if (result.error) {
-      toast.error("Kaydedilemedi", { description: result.error.message });
+    try {
+      // Ad / renk: yerel kuyruk (çevrimdışı da çalışır)
+      await saveStaff(
+        isEdit ? staff.id : null,
+        isEdit
+          ? { name: trimmed, color_hex: color.toUpperCase() }
+          : {
+              name: trimmed,
+              color_hex: color.toUpperCase(),
+              sort_order: allStaff.reduce((m, s) => Math.max(m, s.sort_order), -1) + 1,
+            },
+      );
+    } catch (err) {
+      setSaving(false);
+      toast.error("Kaydedilemedi", { description: err instanceof Error ? err.message : String(err) });
       return;
     }
-    // Görünen ad (imza) ayrı: profiles.display_name — sunucu eylemiyle
+    setSaving(false);
+    // Görünen ad (imza) ayrı: profiles.display_name — sunucu eylemiyle (internet gerekli)
     if (
       staff?.profile_id &&
       canEditDisplayName &&
       trimmedDisplay !== initialDisplayName
     ) {
-      const res = await updateDisplayName(staff.id, trimmedDisplay);
+      const res = await runOnline(() => updateDisplayName(staff.id, trimmedDisplay));
       if (!res.ok) {
-        upsertStaffLocal(result.data);
         toast.error("Görünen ad güncellenemedi", { description: res.error });
         return;
       }
       setMemberName(staff.profile_id, res.data);
     }
-    upsertStaffLocal(result.data);
     toast.success(isEdit ? "Personel güncellendi" : `${trimmed} eklendi`);
     onOpenChange(false);
   }
@@ -205,7 +202,7 @@ export function StaffSheet({
       return;
     }
     setBusy("password");
-    const res = await updateStaffPassword(staff.id, password);
+    const res = await runOnline(() => updateStaffPassword(staff.id, password));
     setBusy(null);
     if (!res.ok) {
       toast.error("Şifre değiştirilemedi", { description: res.error });
@@ -220,7 +217,7 @@ export function StaffSheet({
   async function toggleActive() {
     if (!staff) return;
     setBusy("active");
-    const res = await setStaffActive(staff.id, !staff.is_active);
+    const res = await runOnline(() => setStaffActive(staff.id, !staff.is_active));
     setBusy(null);
     if (!res.ok) {
       toast.error("Değiştirilemedi", { description: res.error });
@@ -242,14 +239,14 @@ export function StaffSheet({
       return;
     }
     setSaving(true);
-    // RLS engellerse Supabase hata DÖNMEZ, 0 satır siler → silinen satırı geri isteyip doğrula
-    const { data: deleted, error } = await supabase.from("staff").delete().eq("id", staff.id).select("id");
-    setSaving(false);
-    if (error || !deleted?.length) {
-      toast.error("Silinemedi", { description: error?.message ?? "Bu işlem için yetkiniz yok." });
+    try {
+      await deleteStaff(staff.id);
+    } catch (err) {
+      toast.error("Silinemedi", { description: err instanceof Error ? err.message : String(err) });
       return;
+    } finally {
+      setSaving(false);
     }
-    removeStaffLocal(staff.id);
     toast.success(`${staff.name} silindi`);
     onOpenChange(false);
   }

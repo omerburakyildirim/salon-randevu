@@ -3,6 +3,7 @@ import { Geist_Mono, Inter, Playfair_Display } from "next/font/google";
 import { Toaster } from "@/components/ui/sonner";
 import { ServiceWorkerRegister } from "@/components/pwa/service-worker-register";
 import { APP_DESCRIPTION, APP_NAME, APP_SHORT_NAME } from "@/lib/brand";
+import { APP_BUILD } from "@/lib/build";
 import "./globals.css";
 
 const inter = Inter({
@@ -40,6 +41,8 @@ export const metadata: Metadata = {
   other: {
     // Android/Chrome eski sürümleri için
     "mobile-web-app-capable": "yes",
+    // Service Worker yalnızca kendi sürümünün sayfalarını önbelleğe alır (bkz. src/lib/pwa/sw-source.ts)
+    "app-build": APP_BUILD,
   },
 };
 

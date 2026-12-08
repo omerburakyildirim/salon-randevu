@@ -1,25 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, CalendarSearch, Search, SearchX, X } from "lucide-react";
-import { toast } from "sonner";
 import { useCalendar } from "@/components/app/calendar-provider";
 import { useSalon } from "@/components/app/salon-provider";
 import { AppointmentCard } from "@/components/appointments/appointment-card";
 import { AppointmentSheet } from "@/components/appointments/appointment-sheet";
 import { EmptyState } from "@/components/common/empty-state";
 import { PageHeader } from "@/components/common/page-header";
-import { useLiveRefresh } from "@/hooks/use-live-refresh";
-import { attachCustomers } from "@/lib/appointments";
+import { useLocalQuery } from "@/hooks/use-local-query";
 import type { DayAppointment } from "@/lib/database.types";
 import { formatTr, relativeDayLabel } from "@/lib/dates";
-import { customerFilter, sanitizeQuery } from "@/lib/search";
-import { createClient } from "@/lib/supabase/client";
+import { getAll, type StoreName } from "@/lib/local/db";
+import { toLite } from "@/lib/local/queries";
 import { cn } from "@/lib/utils";
 
 const LIMIT = 200;
-const LIVE_TABLES = ["appointments", "customers"] as const;
+const LIVE_TABLES: readonly StoreName[] = ["appointments", "customers"];
 
 type Range = "upcoming" | "past" | "all" | "custom";
 
@@ -30,28 +28,22 @@ const RANGES: { value: Range; label: string }[] = [
   { value: "custom", label: "Tarih aralığı" },
 ];
 
-type Params = {
-  term: string;
-  range: Range;
-  from: string;
-  to: string;
-  today: string;
-  /** Geçmiş arşivdeyken bugün: bundan önceki randevular sorgulanmaz */
-  minDate: string | null;
-  reload: number;
-};
-const paramsKey = (p: Params) => JSON.stringify(p);
-
 type SheetState = { open: boolean; key: number; appointment: DayAppointment | null };
+
+const fold = (s: string) => s.toLocaleLowerCase("tr");
+
+async function loadSearchSource() {
+  const [appointments, customers] = await Promise.all([getAll("appointments"), getAll("customers")]);
+  return { appointments, customers: new Map(customers.map((c) => [c.id, toLite(c)])) };
+}
 
 /**
  * Ara / Uzak: müşteri adı, telefon, işlem veya not ile; yaklaşan / geçmiş / tarih aralığında
  * tüm randevular. Sonuçlar güne göre gruplanır; gün başlığı takvimde o günü açar.
  */
 export function SearchScreen() {
-  const supabase = createClient();
   const router = useRouter();
-  const { profile, staff } = useSalon();
+  const { staff } = useSalon();
   const { today, setSelectedDate, showPast } = useCalendar();
 
   const [text, setText] = useState("");
@@ -61,68 +53,57 @@ export function SearchScreen() {
   const ranges = showPast ? RANGES : RANGES.filter((r) => r.value !== "past");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [reload, setReload] = useState(0);
-  const [result, setResult] = useState<{ key: string; items: DayAppointment[] } | null>(null);
   const [sheet, setSheet] = useState<SheetState>({ open: false, key: 0, appointment: null });
 
-  const term = sanitizeQuery(text);
+  // Tüm randevular + müşteriler yerel veritabanından: arama internetsiz de anında çalışır
+  const source = useLocalQuery(LIVE_TABLES, "all", loadSearchSource);
+  const deferredText = useDeferredValue(text);
+  const term = fold(deferredText.trim());
   const minDate = showPast ? null : today;
-  const params: Params | null = today ? { term, range, from, to, today, minDate, reload } : null;
-  const key = params ? paramsKey(params) : null;
 
-  useLiveRefresh("search", LIVE_TABLES, profile?.salon_id ?? null, () => setReload((r) => r + 1));
-
-  useEffect(() => {
-    if (!params || !key) return;
-    let cancelled = false;
-    const id = window.setTimeout(async () => {
-      let query = supabase.from("appointments").select("*");
-
-      if (params.term) {
-        const { data: matches } = await supabase
-          .from("customers")
-          .select("id")
-          .or(customerFilter(params.term))
-          .limit(100);
-        const parts = [`service_name.ilike.%${params.term}%`, `notes.ilike.%${params.term}%`];
-        const ids = (matches ?? []).map((c) => c.id);
-        if (ids.length) parts.push(`customer_id.in.(${ids.join(",")})`);
-        query = query.or(parts.join(","));
+  const items = useMemo<DayAppointment[]>(() => {
+    if (!source.data || !today) return [];
+    const { appointments, customers } = source.data;
+    const digits = term.replace(/\D/g, "");
+    const customerMatches = new Set<string>();
+    if (term) {
+      for (const c of customers.values()) {
+        const phone = c.phone ? c.phone.replace(/\D/g, "") : "";
+        if (
+          fold(c.full_name).includes(term) ||
+          (c.phone ?? "").includes(term) ||
+          (digits.length >= 3 && phone.includes(digits))
+        ) {
+          customerMatches.add(c.id);
+        }
       }
-
-      if (params.range === "upcoming") query = query.gte("appointment_date", params.today);
-      if (params.range === "past") query = query.lt("appointment_date", params.today);
-      if (params.range === "custom") {
-        if (params.from) query = query.gte("appointment_date", params.from);
-        if (params.to) query = query.lte("appointment_date", params.to);
-      }
+    }
+    const matches = appointments.filter((a) => {
+      const d = a.appointment_date;
+      if (range === "upcoming" && d < today) return false;
+      if (range === "past" && d >= today) return false;
+      if (range === "custom" && ((from && d < from) || (to && d > to))) return false;
       // Arşiv: günü geçen randevular silinmez, yalnızca listeden gizlenir
-      if (params.minDate && params.range !== "upcoming") query = query.gte("appointment_date", params.minDate);
+      if (minDate && d < minDate) return false;
+      if (!term) return true;
+      return (
+        (a.customer_id !== null && customerMatches.has(a.customer_id)) ||
+        fold(a.service_name ?? "").includes(term) ||
+        fold(a.notes ?? "").includes(term)
+      );
+    });
+    const ascending = range !== "past";
+    matches.sort((x, y) => {
+      const cmp = x.appointment_date.localeCompare(y.appointment_date) || x.start_time.localeCompare(y.start_time);
+      return ascending ? cmp : -cmp;
+    });
+    return matches.slice(0, LIMIT).map((a) => ({
+      ...a,
+      customer: a.customer_id ? (customers.get(a.customer_id) ?? null) : null,
+    }));
+  }, [source.data, today, term, range, from, to, minDate]);
 
-      const ascending = params.range !== "past";
-      const { data, error } = await query
-        .order("appointment_date", { ascending })
-        .order("start_time", { ascending })
-        .limit(LIMIT);
-      if (cancelled) return;
-      if (error) {
-        toast.error("Arama yapılamadı", { description: error.message });
-        setResult({ key, items: [] });
-        return;
-      }
-      const items = await attachCustomers(supabase, data);
-      if (!cancelled) setResult({ key, items });
-    }, params.term ? 250 : 0);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(id);
-    };
-    // params, key'den türetilir
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, supabase]);
-
-  const loading = result === null || result.key !== key;
-  const items = useMemo(() => result?.items ?? [], [result]);
+  const loading = source.loading || !today;
   const groups = useMemo(() => {
     const map = new Map<string, DayAppointment[]>();
     for (const a of items) {
@@ -271,10 +252,6 @@ export function SearchScreen() {
           defaultDate={sheet.appointment.appointment_date}
           presetStartMin={null}
           defaultStaffId={null}
-          onSaved={() => setReload((r) => r + 1)}
-          onDeleted={(id) =>
-            setResult((prev) => prev && { ...prev, items: prev.items.filter((a) => a.id !== id) })
-          }
           onShowDate={showOnCalendar}
         />
       )}

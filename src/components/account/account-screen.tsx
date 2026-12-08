@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
 import { useSalon } from "@/components/app/salon-provider";
 import { PageHeader } from "@/components/common/page-header";
+import { LocalBackupCard } from "@/components/sync/local-backup-card";
 import { AccountCard, DisplayNameForm, SignOutButton } from "./account-card";
 
 /** Hesabım (staff): yalnızca hesap bilgisi + çıkış. Yönetim ayarları yok. */
@@ -28,6 +29,7 @@ export function AccountScreen() {
           Ortak takvimi, aramayı ve müşterileri tam yetkiyle kullanabilirsiniz. Personel, işlem ve salon ayarları
           yalnızca admin ve patron içindir.
         </p>
+        <LocalBackupCard />
         <SignOutButton />
       </div>
     </>

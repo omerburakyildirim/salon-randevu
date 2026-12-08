@@ -7,7 +7,8 @@ import { useSalon } from "@/components/app/salon-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { createClient } from "@/lib/supabase/client";
+import { saveOwnDisplayName } from "@/lib/local/mutations";
+import { useSyncState } from "@/lib/local/sync-engine";
 import { ROLE_LABEL } from "@/lib/roles";
 
 /** Oturumdaki hesabın kartı: görünen ad, e-posta, rol. */
@@ -46,8 +47,7 @@ const MAX_DISPLAY_NAME = 60;
  * Yeni randevuların imzası yeni adı alır; eski randevulardaki imzalar o günkü adla kalır.
  */
 export function DisplayNameForm() {
-  const supabase = createClient();
-  const { profile, memberNames, setMemberName } = useSalon();
+  const { profile, memberNames } = useSalon();
   const current = (profile && memberNames[profile.id]) || profile?.display_name || profile?.full_name || "";
   const [value, setValue] = useState(current);
   const [saving, setSaving] = useState(false);
@@ -63,20 +63,16 @@ export function DisplayNameForm() {
       return;
     }
     setSaving(true);
-    // RLS engellerse hata dönmeyebilir → güncellenen satırı geri isteyip doğrula
-    const { data, error } = await supabase
-      .from("profiles")
-      .update({ display_name: trimmed })
-      .eq("id", profile.id)
-      .select("display_name")
-      .maybeSingle();
-    setSaving(false);
-    if (error || !data?.display_name) {
-      toast.error("Kaydedilemedi", { description: error?.message ?? "Bu işlem için yetkiniz yok." });
+    // Yerel kuyruk: çevrimdışı da kaydedilir; sunucu reddederse (RLS) Eşitleme listesinde görünür
+    try {
+      await saveOwnDisplayName(profile, trimmed);
+    } catch (err) {
+      toast.error("Kaydedilemedi", { description: err instanceof Error ? err.message : String(err) });
       return;
+    } finally {
+      setSaving(false);
     }
-    setMemberName(profile.id, data.display_name);
-    setValue(data.display_name);
+    setValue(trimmed);
     (document.activeElement as HTMLElement | null)?.blur();
     toast.success("Görünen adınız güncellendi", {
       description: "Yeni randevularınızda bu ad görünecek; eski kayıtlar değişmez.",
@@ -115,20 +111,45 @@ export function DisplayNameForm() {
   );
 }
 
+/**
+ * Çıkış: yerel oturum, yerel veritabanı ve bekleyen kuyruk silinir. Eşitlenmemiş işlem varsa önce uyarır
+ * (çevrimdışı yapılan kayıtlar kaybolmasın — gerekirse önce "Yerel veriyi yedekle").
+ */
 export function SignOutButton() {
   const { signOut } = useSalon();
+  const { pending } = useSyncState();
   const [signingOut, setSigningOut] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+
+  async function onClick() {
+    if (pending > 0 && !confirming) {
+      setConfirming(true);
+      return;
+    }
+    setSigningOut(true);
+    await signOut();
+  }
+
   return (
-    <Button
-      variant="outline"
-      disabled={signingOut}
-      onClick={async () => {
-        setSigningOut(true);
-        await signOut();
-      }}
-      className="h-12 w-full rounded-2xl text-base text-destructive"
-    >
-      <LogOut className="size-5" /> Çıkış yap
-    </Button>
+    <div className="space-y-2">
+      {confirming && pending > 0 && (
+        <p
+          role="alert"
+          className="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          {pending} işlem henüz sunucuya gönderilmedi. Çıkış yaparsanız bu cihazdaki eşitlenmemiş kayıtlar
+          silinir. Önce internete bağlanıp eşitleyin ya da “Yerel veriyi yedekle” ile dosyaya alın.
+        </p>
+      )}
+      <Button
+        variant="outline"
+        disabled={signingOut}
+        onClick={onClick}
+        className="h-12 w-full rounded-2xl text-base text-destructive"
+      >
+        <LogOut className="size-5" />
+        {confirming && pending > 0 ? "Yine de çıkış yap" : "Çıkış yap"}
+      </Button>
+    </div>
   );
 }

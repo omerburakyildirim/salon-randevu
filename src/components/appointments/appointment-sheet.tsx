@@ -7,7 +7,8 @@ import { AppSheet } from "@/components/common/app-sheet";
 import { useSalon } from "@/components/app/salon-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { createClient } from "@/lib/supabase/client";
+import { deleteAppointment, saveAppointment, saveCustomer } from "@/lib/local/mutations";
+import { allCustomers, findLocalConflicts, toLite } from "@/lib/local/queries";
 import type {
   Appointment,
   AppointmentStatus,
@@ -58,11 +59,10 @@ export function AppointmentSheet({
   defaultStaffId: string | null;
   /** Yeni randevuda önceden seçili müşteri (Müşteriler ekranından) */
   presetCustomer?: CustomerLite | null;
-  onSaved: (row: Appointment, customer: CustomerLite | null) => void;
-  onDeleted: (id: string) => void;
+  onSaved?: (row: Appointment, customer: CustomerLite | null) => void;
+  onDeleted?: (id: string) => void;
   onShowDate: (date: string) => void;
 }) {
-  const supabase = createClient();
   const { staff, activeStaff, services } = useSalon();
   const isEdit = appointment !== null;
 
@@ -145,68 +145,39 @@ export function AppointmentSheet({
       const start = minToDbTime(startMin);
       const end = endMin === 24 * 60 ? "24:00:00" : minToDbTime(endMin);
 
-      // 1) Çakışma (yalnızca personel seçiliyse ve iptal değilse)
+      // 1) Çakışma (yalnızca personel seçiliyse ve iptal değilse) — yerel veriyle, internetsiz de çalışır.
+      //    Eşitlemede sunucuda da kontrol edilir; başka cihazdan gelen çakışma Eşitleme listesinde uyarılır.
       if (!force && staffId && status !== "cancelled") {
-        const { data: found, error } = await supabase.rpc("find_appointment_conflicts", {
-          p_staff_id: staffId,
-          p_date: date,
-          p_start: start,
-          p_end: end,
-          p_exclude_id: appointment?.id ?? null,
-        });
-        if (error) throw error;
-        if (found && found.length > 0) {
-          const ids = found.map((a) => a.customer_id).filter((x): x is string => !!x);
-          const { data: names } = ids.length
-            ? await supabase.from("customers").select("id, full_name").in("id", ids)
-            : { data: [] as { id: string; full_name: string }[] };
-          const nameById = new Map((names ?? []).map((c) => [c.id, c.full_name]));
-          setConflicts(
-            found.map((a) => ({ ...a, customerName: a.customer_id ? (nameById.get(a.customer_id) ?? null) : null })),
-          );
+        const found = await findLocalConflicts(staffId, date, start, end, appointment?.id ?? null);
+        if (found.length > 0) {
+          setConflicts(found.map((a) => ({ ...a, customerName: a.customer?.full_name ?? null })));
           return;
         }
       }
 
-      // 2) Müşteri: seçili kayıt → gerekirse telefonu güncelle; yoksa telefonla eşleştir ya da yeni oluştur
+      // 2) Müşteri: seçili kayıt → gerekirse telefonu güncelle; yoksa telefonla eşleştir ya da yeni oluştur.
+      //    Yeni müşteri istemcide kalıcı UUID alır → randevu hemen ona bağlanır (çevrimdışı da).
       const trimmedPhone = phone.trim() || null;
       let cust: CustomerLite | null = customer;
       if (cust) {
         if ((cust.phone ?? null) !== trimmedPhone) {
-          const { data: upd, error } = await supabase
-            .from("customers")
-            .update({ phone: trimmedPhone })
-            .eq("id", cust.id)
-            .select("id, full_name, phone")
-            .single();
-          if (error) throw error;
-          cust = upd;
+          cust = toLite(await saveCustomer(cust.id, { phone: trimmedPhone }));
         }
       } else {
         if (trimmedPhone) {
-          const { data: byPhone } = await supabase
-            .from("customers")
-            .select("id, full_name, phone")
-            .eq("phone", trimmedPhone)
-            .limit(1)
-            .maybeSingle();
+          const all = await allCustomers();
           // Aynı telefon + aynı isim → mevcut müşteri (aynı telefonu paylaşan farklı kişiler ayrı kalır)
-          if (byPhone && byPhone.full_name.toLocaleLowerCase("tr") === trimmedName.toLocaleLowerCase("tr")) {
-            cust = byPhone;
-          }
+          const byPhone = all.find(
+            (c) =>
+              c.phone === trimmedPhone &&
+              c.full_name.toLocaleLowerCase("tr") === trimmedName.toLocaleLowerCase("tr"),
+          );
+          if (byPhone) cust = toLite(byPhone);
         }
-        if (!cust) {
-          const { data: created, error } = await supabase
-            .from("customers")
-            .insert({ full_name: trimmedName, phone: trimmedPhone })
-            .select("id, full_name, phone")
-            .single();
-          if (error) throw error;
-          cust = created;
-        }
+        cust ??= toLite(await saveCustomer(null, { full_name: trimmedName, phone: trimmedPhone }));
       }
 
-      // 3) Randevu
+      // 3) Randevu (önce yerel veritabanı + kuyruk; internet gelince sunucuya)
       const payload = {
         customer_id: cust.id,
         staff_id: staffId,
@@ -218,12 +189,9 @@ export function AppointmentSheet({
         notes: notes.trim() || null,
         status,
       };
-      const result = isEdit
-        ? await supabase.from("appointments").update(payload).eq("id", appointment.id).select().single()
-        : await supabase.from("appointments").insert(payload).select().single();
-      if (result.error) throw result.error;
+      const saved = await saveAppointment(isEdit ? appointment.id : null, payload, { allowOverlap: force });
 
-      onSaved(result.data, cust);
+      onSaved?.(saved, cust);
       const when = `${formatTr(date, "d MMMM")} ${minToHHMM(startMin)}`;
       if (date !== defaultDate) {
         toast.success(`${cust.full_name} · ${when}`, {
@@ -248,14 +216,16 @@ export function AppointmentSheet({
       return;
     }
     setSaving(true);
-    // RLS engellerse Supabase hata DÖNMEZ, 0 satır siler → silinen satırı geri isteyip doğrula
-    const { data: deleted, error } = await supabase.from("appointments").delete().eq("id", appointment.id).select("id");
-    setSaving(false);
-    if (error || !deleted?.length) {
-      toast.error("Silinemedi", { description: error?.message ?? "Bu işlem için yetkiniz yok." });
+    try {
+      // Yerelde hemen silinir; sunucu reddederse (yetki / başka cihazda değişmiş) Eşitleme listesinde görünür
+      await deleteAppointment(appointment.id);
+    } catch (err) {
+      toast.error("Silinemedi", { description: err instanceof Error ? err.message : String(err) });
       return;
+    } finally {
+      setSaving(false);
     }
-    onDeleted(appointment.id);
+    onDeleted?.(appointment.id);
     toast.success("Randevu silindi");
     onOpenChange(false);
   }

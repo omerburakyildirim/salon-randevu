@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { setStaffActive } from "@/app/(app)/yonetim/actions";
+import { runOnline } from "@/lib/online-action";
 import { AccountCard, DisplayNameForm, SignOutButton } from "@/components/account/account-card";
 import { useSalon } from "@/components/app/salon-provider";
 import { EmptyState } from "@/components/common/empty-state";
@@ -25,6 +26,7 @@ import { canManageRole, ROLE_LABEL } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import { ArchiveCard } from "./archive-card";
 import { BackupCard } from "./backup-card";
+import { LocalBackupCard } from "@/components/sync/local-backup-card";
 import { ServiceSheet } from "./service-sheet";
 import { StaffSheet } from "./staff-sheet";
 
@@ -163,6 +165,8 @@ export function AdminScreen() {
             <ArchiveCard />
 
             <BackupCard />
+
+            <LocalBackupCard />
           </>
         ) : null}
 
@@ -280,7 +284,7 @@ function StaffRow({
 
   async function toggle() {
     setBusy(true);
-    const res = await setStaffActive(s.id, !s.is_active);
+    const res = await runOnline(() => setStaffActive(s.id, !s.is_active));
     setBusy(false);
     if (!res.ok) {
       toast.error("Değiştirilemedi", { description: res.error });

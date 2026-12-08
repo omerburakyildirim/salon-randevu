@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { CalendarPlus, Loader2, Phone, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useCalendar } from "@/components/app/calendar-provider";
@@ -10,9 +10,14 @@ import { AppSheet } from "@/components/common/app-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Customer, DayAppointment, Staff } from "@/lib/database.types";
+import { useLocalQuery } from "@/hooks/use-local-query";
 import { formatTr } from "@/lib/dates";
-import { createClient } from "@/lib/supabase/client";
+import type { StoreName } from "@/lib/local/db";
+import { deleteCustomer, saveCustomer } from "@/lib/local/mutations";
+import { appointmentsByCustomer } from "@/lib/local/queries";
 import { cn } from "@/lib/utils";
+
+const HISTORY_TABLES: readonly StoreName[] = ["appointments"];
 
 /**
  * Müşteri ekle / düzenle + randevu geçmişi. Geçmişteki bir randevuya dokununca takvimde o gün açılır.
@@ -36,7 +41,6 @@ export function CustomerSheet({
   onNewAppointment: (row: Customer) => void;
   onShowDate: (date: string) => void;
 }) {
-  const supabase = createClient();
   const { staff } = useSalon();
   const { showPast } = useCalendar();
   const isEdit = customer !== null;
@@ -46,27 +50,13 @@ export function CustomerSheet({
   const [notes, setNotes] = useState(customer?.notes ?? "");
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [history, setHistory] = useState<DayAppointment[] | null>(null);
 
-  useEffect(() => {
-    if (!customer) return;
-    let cancelled = false;
-    void supabase
-      .from("appointments")
-      .select("*")
-      .eq("customer_id", customer.id)
-      .order("appointment_date", { ascending: false })
-      .order("start_time", { ascending: false })
-      .then(({ data, error }) => {
-        if (cancelled) return;
-        if (error) toast.error("Geçmiş yüklenemedi", { description: error.message });
-        const lite = { id: customer.id, full_name: customer.full_name, phone: customer.phone };
-        setHistory((data ?? []).map((a) => ({ ...a, customer: lite })));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [supabase, customer]);
+  // Randevu geçmişi yerel veritabanından (arşiv dahil, internetsiz de)
+  const historyQuery = useLocalQuery<DayAppointment[]>(HISTORY_TABLES, customer?.id ?? null, async () => {
+    const lite = { id: customer!.id, full_name: customer!.full_name, phone: customer!.phone };
+    return (await appointmentsByCustomer(customer!.id)).map((a) => ({ ...a, customer: lite }));
+  });
+  const history = historyQuery.data ?? null;
 
   const staffById = useMemo(() => new Map(staff.map((s) => [s.id, s])), [staff]);
   const upcoming = history && today ? history.filter((a) => a.appointment_date >= today).reverse() : [];
@@ -87,15 +77,16 @@ export function CustomerSheet({
     }
     setSaving(true);
     const payload = { full_name: trimmed, phone: phone.trim() || null, notes: notes.trim() || null };
-    const result = isEdit
-      ? await supabase.from("customers").update(payload).eq("id", customer.id).select().single()
-      : await supabase.from("customers").insert(payload).select().single();
-    setSaving(false);
-    if (result.error) {
-      toast.error("Kaydedilemedi", { description: result.error.message });
+    let saved: Customer;
+    try {
+      saved = await saveCustomer(isEdit ? customer.id : null, payload);
+    } catch (err) {
+      toast.error("Kaydedilemedi", { description: err instanceof Error ? err.message : String(err) });
       return;
+    } finally {
+      setSaving(false);
     }
-    onSaved(result.data);
+    onSaved(saved);
     toast.success(isEdit ? "Müşteri güncellendi" : `${trimmed} eklendi`);
     onOpenChange(false);
   }
@@ -107,12 +98,13 @@ export function CustomerSheet({
       return;
     }
     setSaving(true);
-    // RLS engellerse Supabase hata DÖNMEZ, 0 satır siler → silinen satırı geri isteyip doğrula
-    const { data: deleted, error } = await supabase.from("customers").delete().eq("id", customer.id).select("id");
-    setSaving(false);
-    if (error || !deleted?.length) {
-      toast.error("Silinemedi", { description: error?.message ?? "Bu işlem için yetkiniz yok." });
+    try {
+      await deleteCustomer(customer.id);
+    } catch (err) {
+      toast.error("Silinemedi", { description: err instanceof Error ? err.message : String(err) });
       return;
+    } finally {
+      setSaving(false);
     }
     onDeleted(customer.id);
     toast.success("Müşteri silindi");

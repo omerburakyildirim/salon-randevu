@@ -4,12 +4,11 @@ import { useState } from "react";
 import { CalendarDays, Download, Loader2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { useSalon } from "@/components/app/salon-provider";
-import type { Appointment, AppointmentStatus, Customer } from "@/lib/database.types";
+import type { AppointmentStatus } from "@/lib/database.types";
 import { csvNumber, downloadFile, toCsv } from "@/lib/csv";
 import { formatTime, formatTr, toDateKey } from "@/lib/dates";
-import { createClient } from "@/lib/supabase/client";
-
-const PAGE = 1000;
+import { allCustomers } from "@/lib/local/queries";
+import { getAll } from "@/lib/local/db";
 
 const STATUS_LABEL: Record<AppointmentStatus, string> = {
   scheduled: "Planlandı",
@@ -19,29 +18,16 @@ const STATUS_LABEL: Record<AppointmentStatus, string> = {
 
 type Kind = "appointments" | "customers";
 
-/** Tek dokunuşla CSV yedek: tüm randevular (müşteri + personel bilgisiyle) ve müşteri listesi. */
+/** Tek dokunuşla CSV yedek (bu cihazdaki tam yerel kopyadan — internetsiz de alınır): tüm randevular (müşteri + personel bilgisiyle) ve müşteri listesi. */
 export function BackupCard() {
-  const supabase = createClient();
   const { staff } = useSalon();
   const [busy, setBusy] = useState<Kind | null>(null);
-
-  async function fetchAll<T>(table: "appointments" | "customers", order: string[]): Promise<T[]> {
-    const rows: T[] = [];
-    for (let from = 0; ; from += PAGE) {
-      let q = supabase.from(table).select("*");
-      for (const col of order) q = q.order(col);
-      const { data, error } = await q.range(from, from + PAGE - 1);
-      if (error) throw error;
-      rows.push(...(data as T[]));
-      if (data.length < PAGE) return rows;
-    }
-  }
 
   async function run(kind: Kind) {
     setBusy(kind);
     try {
       const stamp = toDateKey(new Date());
-      const customers = await fetchAll<Customer>("customers", ["full_name"]);
+      const customers = await allCustomers();
 
       if (kind === "customers") {
         const csv = toCsv(
@@ -53,7 +39,9 @@ export function BackupCard() {
         return;
       }
 
-      const appointments = await fetchAll<Appointment>("appointments", ["appointment_date", "start_time"]);
+      const appointments = (await getAll("appointments")).sort(
+        (a, b) => a.appointment_date.localeCompare(b.appointment_date) || a.start_time.localeCompare(b.start_time),
+      );
       const customerById = new Map(customers.map((c) => [c.id, c]));
       const staffById = new Map(staff.map((s) => [s.id, s.name]));
       const csv = toCsv(
