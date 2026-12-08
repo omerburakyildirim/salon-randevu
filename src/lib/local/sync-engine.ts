@@ -287,7 +287,46 @@ async function fetchServerRow(table: DataTable, id: string) {
   return res.data as Record<string, unknown> | null;
 }
 
+/**
+ * Şemaya sonradan eklenen, sunucuda henüz olmayabilecek kolonlar (ör. supabase/seed-services.sql çalıştırılmadan
+ * önce services.sort_order / is_active). Sunucu "kolon yok" derse kolon gönderimden çıkarılıp tekrar denenir;
+ * yoksa kayıt "reddedildi" sayılıp yerelden geri alınırdı (eklenen hazır işlemler kaybolurdu).
+ */
+const OPTIONAL_COLUMNS: Partial<Record<DataTable, readonly string[]>> = {
+  services: ["sort_order", "is_active"],
+};
+const missingColumns = new Set<string>();
+
+function missingColumnOf(table: DataTable, error: PgError): string | null {
+  if (error.code !== "PGRST204" && error.code !== "42703") return null;
+  const m = error.message ?? "";
+  return (OPTIONAL_COLUMNS[table] ?? []).find((c) => m.includes(`'${c}'`) || m.includes(`"${c}"`)) ?? null;
+}
+
 async function sendOp(op: OutboxOp): Promise<SendResult> {
+  const optional = OPTIONAL_COLUMNS[op.table] ?? [];
+  for (let attempt = 0; attempt <= optional.length; attempt++) {
+    const payload = Object.fromEntries(
+      Object.entries(op.payload).filter(([k]) => !missingColumns.has(`${op.table}.${k}`)),
+    );
+    if (op.kind === "update" && Object.keys(payload).length === 0) {
+      // Yalnızca sunucuda olmayan kolonlar değişmişti: gönderilecek bir şey yok
+      const row = await fetchServerRow(op.table, op.row_id);
+      return row
+        ? { type: "ok", row, overlaps: [] }
+        : { type: "conflict", kind: "deleted", server_row: null, message: "Kayıt başka bir cihazda silinmiş." };
+    }
+    const res = await sendOpOnce({ ...op, payload });
+    if (res.type !== "missing-column") return res;
+    console.warn(
+      `[sync] Sunucuda ${op.table}.${res.column} kolonu yok; onsuz gönderiliyor. supabase/seed-services.sql çalıştırılmalı.`,
+    );
+    missingColumns.add(`${op.table}.${res.column}`);
+  }
+  return { type: "transient", message: "Sunucu şeması uyumsuz" };
+}
+
+async function sendOpOnce(op: OutboxOp): Promise<SendResult | { type: "missing-column"; column: string }> {
   const t = op.table;
   const db = sb!;
 
@@ -314,6 +353,8 @@ async function sendOp(op: OutboxOp): Promise<SendResult> {
   if (op.kind === "insert") {
     const res = await db.from(t).insert(op.payload).select().maybeSingle();
     if (res.error) {
+      const missing = missingColumnOf(t, res.error);
+      if (missing) return { type: "missing-column", column: missing };
       // Aynı id zaten sunucuda: önceki deneme yanıtı kaybolmuş ya da yedekten içe aktarılmış → başarılı say
       if (res.error.code === "23505") {
         const existing = await fetchServerRow(t, op.row_id);
@@ -333,6 +374,8 @@ async function sendOp(op: OutboxOp): Promise<SendResult> {
     if (guarded) q = q.eq("updated_at", op.base_updated_at);
     const res = await q.select();
     if (res.error) {
+      const missing = missingColumnOf(t, res.error);
+      if (missing) return { type: "missing-column", column: missing };
       if (isTransient(res.error, res.status)) return { type: "transient", message: res.error.message };
       return conflict("rejected", await fetchServerRow(t, op.row_id), translateError(res.error));
     }
