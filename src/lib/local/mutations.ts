@@ -1,9 +1,9 @@
 "use client";
 
 import type { Appointment, Customer, Profile, Service, Staff } from "@/lib/database.types";
-import { defaultServiceId, missingDefaultServices } from "@/lib/services";
+import { defaultServiceId, missingDefaultServices, RETIRED_DEFAULT_SERVICES } from "@/lib/services";
 import { emitChange } from "./bus";
-import { newId, req, txGet, withTx, type DataTable, type OutboxOp, type RowOf, type StoreName } from "./db";
+import { getMeta, newId, req, setMeta, txGet, withTx, type DataTable, type OutboxOp, type RowOf, type StoreName } from "./db";
 import { EDITABLE, enqueue, pickFields } from "./outbox";
 import { readSession } from "./session";
 import { requestSync } from "./sync-engine";
@@ -173,6 +173,29 @@ export const deleteService = (id: string) => deleteRow("services", id);
  * Salonda adıyla bulunmayan hazır işlemleri ekler (yalnızca admin/patron; RLS de böyle). Kimlikler salon + ad'dan
  * türetilir → iki cihaz çevrimdışıyken aynı anda eklese de sunucuda tek kayıt olur. Eklenen sayıyı döndürür.
  */
+const RETIRED_FLAG = "retiredDefaultServices:v1";
+
+/**
+ * Hazır listeden çıkarılan işlemleri (RETIRED_DEFAULT_SERVICES) bu cihazda BİR KEZ pasife alır — yalnızca seed ile
+ * sabit kimlikle eklenmiş olanları (elle eklenen aynı adlı işleme dokunmaz). Yönetici sonradan yeniden aktif
+ * yaparsa tekrar kapatılmaz. İlk eşitlemeden sonra çağrılmalı (liste boşken bayrak yazılmaz).
+ */
+export async function retireDefaultServices(existing: readonly Service[]): Promise<number> {
+  const salonId = readSession()?.salon_id;
+  if (!salonId || existing.length === 0 || (await getMeta(RETIRED_FLAG))) return 0;
+  let n = 0;
+  for (const name of RETIRED_DEFAULT_SERVICES) {
+    const id = await defaultServiceId(salonId, name);
+    const row = existing.find((s) => s.id === id);
+    if (row && row.is_active !== false) {
+      await saveService(id, { is_active: false });
+      n += 1;
+    }
+  }
+  await setMeta(RETIRED_FLAG, true);
+  return n;
+}
+
 export async function addMissingDefaultServices(existing: readonly Service[]): Promise<number> {
   const salonId = readSession()?.salon_id;
   if (!salonId) throw new Error("Salon bilgisi yok");

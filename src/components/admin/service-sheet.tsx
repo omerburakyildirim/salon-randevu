@@ -102,7 +102,7 @@ export function ServiceSheet({
       open={open}
       onOpenChange={onOpenChange}
       title={isEdit ? "İşlemi düzenle" : "Yeni işlem"}
-      description="Randevu formunda hazır işlem butonu olarak görünür; süre otomatik dolar"
+      description="Randevu formunda hazır işlem butonu olarak görünür"
       footer={
         <div className="flex gap-3">
           {isEdit && (

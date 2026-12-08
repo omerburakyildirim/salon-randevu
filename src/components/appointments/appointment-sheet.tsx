@@ -16,10 +16,10 @@ import type {
   DayAppointment,
 } from "@/lib/database.types";
 import { formatTr } from "@/lib/dates";
-import { formatDuration, parseMoney } from "@/lib/format";
+import { parseMoney } from "@/lib/format";
 import { minToDbTime, minToHHMM, timeToMin } from "@/lib/time";
 import { withAlpha } from "@/lib/colors";
-import { formatServiceNames, joinServiceNames, SERVICE_SEPARATOR, serviceKey, splitServiceNames } from "@/lib/services";
+import { formatServiceNames, joinServiceNames, serviceKey, splitServiceNames } from "@/lib/services";
 import { cn } from "@/lib/utils";
 import { CustomerFields } from "./customer-fields";
 import { ServicePicker } from "./service-picker";
@@ -106,7 +106,7 @@ export function AppointmentSheet({
 
   // Seçilebilir personel: aktifler + (düzenlemede) randevunun mevcut personeli pasif olsa bile
   const staffOptions = staff.filter((s) => s.is_active || s.id === appointment?.staff_id);
-  // Aç / kapat; süre seçili hazır işlemlerin varsayılan sürelerinin toplamı olur (elle sonra değiştirilebilir)
+  // Aç / kapat. Süre yalnızca üstteki saat seçiciden (kullanıcı kontrolünde) değişir.
   function toggleService(name: string) {
     const key = serviceKey(name);
     const next = selectedServices.some((n) => serviceKey(n) === key)
@@ -115,11 +115,6 @@ export function AppointmentSheet({
     setSelectedServices(next);
     setServicesInvalid(false);
     setConflicts(null);
-    const total = next.reduce(
-      (sum, n) => sum + (services.find((s) => serviceKey(s.name) === serviceKey(n))?.default_duration_min ?? 0),
-      0,
-    );
-    if (total > 0) setDurationMin(total);
   }
 
   // Formdaki bir değer değişince bekleyen çakışma uyarısını kapat
@@ -391,13 +386,6 @@ export function AppointmentSheet({
             canSeed={isManager}
             invalid={servicesInvalid}
           />
-          {selectedServices.length > 0 && (
-            <p className="text-sm text-muted-foreground">
-              <span className="text-foreground">{selectedServices.join(SERVICE_SEPARATOR)}</span>
-              <span aria-hidden> · </span>
-              {formatDuration(durationMin)}
-            </p>
-          )}
         </section>
 
         {/* PERSONEL (isteğe bağlı) */}

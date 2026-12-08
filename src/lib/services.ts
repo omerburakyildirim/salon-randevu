@@ -48,13 +48,15 @@ export const DEFAULT_SERVICES: readonly { name: string; duration: number }[] = [
   { name: "Röfle", duration: 120 },
   { name: "Ombre / Sombre", duration: 150 },
   { name: "Keratin Bakım", duration: 120 },
-  { name: "Brezilya Fönü", duration: 120 },
   { name: "Saç Bakımı", duration: 30 },
   { name: "Maşa / Şekillendirme", duration: 45 },
-  { name: "Manikür", duration: 45 },
-  { name: "Pedikür", duration: 60 },
-  { name: "Kaş / Bıyık", duration: 15 },
 ];
+
+/**
+ * Önceden hazır listede olup kaldırılan işlemler: seed ile (sabit kimlikle) eklenmiş kayıtları bir kez pasife
+ * alınır (retireDefaultServices). Elle eklenen aynı adlı işleme dokunulmaz.
+ */
+export const RETIRED_DEFAULT_SERVICES: readonly string[] = ["Brezilya Fönü", "Manikür", "Pedikür", "Kaş / Bıyık"];
 
 /** Varsayılanlardan salonda (adıyla) bulunmayanlar */
 export function missingDefaultServices(services: readonly Service[]) {

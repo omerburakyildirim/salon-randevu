@@ -2,14 +2,16 @@
 
 import { CheckCircle2, Phone, XCircle } from "lucide-react";
 import type { DayAppointment, Staff } from "@/lib/database.types";
-import { formatDuration } from "@/lib/format";
 import { minToHHMM, timeToMin } from "@/lib/time";
-import { formatServiceNames } from "@/lib/services";
+import { splitServiceNames } from "@/lib/services";
 import { cn } from "@/lib/utils";
 
 export const UNASSIGNED_COLOR = "#6B6A73";
 
-/** Randevu kartı: personel renk şeridi, saat, müşteri, işlem · personel, tek dokunuşla arama. */
+/**
+ * Randevu kartı — tek bakışta: SAAT · KİM · NE. Personel rengi soldaki şerit + saatin yanındaki ad;
+ * işlemler ayrı rozetler (Kesim · Röfle · Fön). Sağda tek dokunuşla arama.
+ */
 export function AppointmentCard({
   appointment: a,
   staff,
@@ -27,6 +29,7 @@ export function AppointmentCard({
   const cancelled = a.status === "cancelled";
   const completed = a.status === "completed";
   const phone = showCustomer ? a.customer?.phone : null;
+  const services = splitServiceNames(a.service_name);
 
   return (
     <div
@@ -36,34 +39,43 @@ export function AppointmentCard({
       )}
     >
       <span className="w-1.5 shrink-0" style={{ backgroundColor: color }} aria-hidden />
-      <button type="button" onClick={onEdit} className="min-w-0 flex-1 px-3 py-3 text-left">
-        <p className="flex items-center gap-1.5 text-sm text-muted-foreground tabular-nums">
+      <button type="button" onClick={onEdit} className="min-w-0 flex-1 space-y-1.5 px-3 py-2.5 text-left">
+        {/* Saat · personel · durum */}
+        <p className="flex items-center gap-2 text-sm tabular-nums">
           <span className="font-semibold text-foreground">
-            {minToHHMM(start)} – {minToHHMM(end)}
+            {minToHHMM(start)}–{minToHHMM(end)}
           </span>
-          <span aria-hidden>·</span>
-          <span>{formatDuration(end - start)}</span>
-          {completed && <CheckCircle2 className="ml-auto size-4 text-emerald-400" aria-label="Tamamlandı" />}
-          {cancelled && <XCircle className="ml-auto size-4 text-destructive" aria-label="İptal" />}
+          <span className="min-w-0 truncate font-medium" style={{ color: staff ? color : undefined }}>
+            {staff?.name ?? <span className="text-muted-foreground">Atanmamış</span>}
+          </span>
+          {completed && <CheckCircle2 className="ml-auto size-4 shrink-0 text-emerald-400" aria-label="Geldi" />}
+          {cancelled && <XCircle className="ml-auto size-4 shrink-0 text-destructive" aria-label="İptal" />}
         </p>
+
         {showCustomer && (
-          <p className={cn("mt-0.5 truncate text-base font-semibold", cancelled && "line-through")}>
+          <p className={cn("truncate text-base leading-tight font-semibold", cancelled && "line-through")}>
             {a.customer?.full_name ?? "İsimsiz müşteri"}
           </p>
         )}
-        <p
-          className={cn(
-            "line-clamp-2 text-sm break-words text-muted-foreground",
-            !showCustomer && "mt-0.5 text-base font-medium text-foreground",
-            !showCustomer && cancelled && "line-through",
-          )}
-        >
-          {formatServiceNames(a.service_name) || "İşlem belirtilmedi"}
-          <span aria-hidden className="text-muted-foreground"> · </span>
-          <span className={cn(!showCustomer && "text-sm")} style={staff ? { color } : undefined}>
-            {staff?.name ?? "Atanmamış"}
-          </span>
-        </p>
+
+        {/* İşlemler: her biri ayrı rozet */}
+        {services.length > 0 ? (
+          <ul className="flex flex-wrap gap-1.5" aria-label="İşlemler">
+            {services.map((s) => (
+              <li
+                key={s}
+                className={cn(
+                  "rounded-lg border border-gold/30 bg-gold-soft px-2 py-0.5 text-sm leading-snug font-medium text-gold",
+                  cancelled && "line-through",
+                )}
+              >
+                {s}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted-foreground">İşlem belirtilmedi</p>
+        )}
       </button>
       {phone && (
         <a

@@ -19,12 +19,8 @@ with defaults (name, duration, ord) as (
     ('Röfle',               120,  50),
     ('Ombre / Sombre',      150,  60),
     ('Keratin Bakım',       120,  70),
-    ('Brezilya Fönü',       120,  80),
     ('Saç Bakımı',           30,  90),
-    ('Maşa / Şekillendirme', 45, 100),
-    ('Manikür',              45, 110),
-    ('Pedikür',              60, 120),
-    ('Kaş / Bıyık',          15, 130)
+    ('Maşa / Şekillendirme', 45, 100)
 ),
 hashed as (
   select s.id as salon_id, d.name, d.duration, d.ord,

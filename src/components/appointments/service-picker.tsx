@@ -4,7 +4,6 @@ import { useState } from "react";
 import { Check, Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import type { Service } from "@/lib/database.types";
-import { formatDuration } from "@/lib/format";
 import { addMissingDefaultServices } from "@/lib/local/mutations";
 import { isServiceActive, serviceKey } from "@/lib/services";
 import { cn } from "@/lib/utils";
@@ -67,7 +66,7 @@ export function ServicePicker({
     );
   }
 
-  const chip = (key: string, name: string, sub: string | null) => {
+  const chip = (key: string, name: string, extra: boolean) => {
     const on = selectedKeys.has(serviceKey(name));
     return (
       <button
@@ -76,20 +75,20 @@ export function ServicePicker({
         aria-pressed={on}
         onClick={() => onToggle(name)}
         className={cn(
-          "relative flex min-h-14 flex-col justify-center rounded-2xl border-2 py-2 pr-9 pl-3 text-left transition-all active:scale-[0.97]",
+          "relative flex min-h-14 items-center rounded-2xl border-2 py-2 pr-10 pl-4 text-left transition-all active:scale-[0.97]",
+          extra && "border-dashed",
           on
             ? "border-gold bg-gold-soft shadow-md shadow-gold/15"
-            : cn("bg-surface-2 active:bg-muted", invalid ? "border-destructive/40" : "border-transparent"),
+            : cn("bg-surface-2 active:bg-muted", invalid ? "border-destructive/40" : extra ? "border-border" : "border-transparent"),
         )}
       >
         <span className={cn("block text-base leading-tight font-medium", on && "font-semibold text-gold")}>
           {name}
         </span>
-        {sub && <span className="mt-0.5 block text-xs text-muted-foreground">{sub}</span>}
         <span
           aria-hidden
           className={cn(
-            "absolute top-1/2 right-2.5 grid size-6 -translate-y-1/2 place-items-center rounded-full border-2 transition-colors",
+            "absolute top-1/2 right-3 grid size-6 -translate-y-1/2 place-items-center rounded-full border-2 transition-colors",
             on ? "border-gold bg-gold text-primary-foreground" : "border-border",
           )}
         >
@@ -101,8 +100,9 @@ export function ServicePicker({
 
   return (
     <div className="grid grid-cols-2 gap-2" role="group" aria-label="İşlemler">
-      {active.map((s) => chip(s.id, s.name, formatDuration(s.default_duration_min)))}
-      {extras.map((n) => chip(`extra-${n}`, n, "Listede yok"))}
+      {active.map((s) => chip(s.id, s.name, false))}
+      {/* Kayıtta olup listede olmayan / pasif işlem: kesik çerçeve */}
+      {extras.map((n) => chip(`extra-${n}`, n, true))}
     </div>
   );
 }

@@ -66,7 +66,8 @@ Fazlar halinde ilerle. Her faz sonunda `npm run build` hatasız geçmeli, kısa 
   - **Personel seçimi zorunlu DEĞİL** (`appointments.staff_id` boş olabilir). Personelsiz randevular takvimde
     "Atanmamış" olarak görünür ve "Tümü" filtresinde listelenir. Çakışma kontrolü yalnızca personel seçiliyse yapılır.
   - Zorunlu: tarih + başlangıç saati + müşteri adı + **en az bir işlem**. İşlemler serbest metin DEĞİL, çoklu seçilen
-    hazır işlem butonlarıdır (`ServicePicker`); süre seçililerin varsayılan sürelerinin toplamıdır.
+    hazır işlem butonlarıdır (`ServicePicker`, yalnızca ad — süre etiketi yok). Süre yalnızca üstteki saat
+    seçiciden değişir (işlem seçimi süreyi değiştirmez). Kartta işlemler ayrı rozetlerdir (`AppointmentCard`).
   - **Çoklu işlem saklama:** `appointments.service_name` = adlar `" + "` ile birleşik ("Kesim + Keratin Bakım + Fön").
     Yalnızca `src/lib/services.ts` (`joinServiceNames` / `splitServiceNames` / `formatServiceNames`) kullanın;
     işlem adı "+" içeremez. Eski tek/serbest metinli kayıtlar düzenlemede "Listede yok" butonu olarak korunur.

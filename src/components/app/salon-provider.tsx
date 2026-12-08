@@ -16,7 +16,7 @@ import { useLocalQuery } from "@/hooks/use-local-query";
 import type { Profile, ProfileRole, Salon, Service, Staff } from "@/lib/database.types";
 import { compareServices } from "@/lib/services";
 import { deleteLocalDatabase, getAll, getMeta, requestPersistentStorage, setMeta, type StoreName } from "@/lib/local/db";
-import { patchLocalRow, putServerRows } from "@/lib/local/mutations";
+import { patchLocalRow, putServerRows, retireDefaultServices } from "@/lib/local/mutations";
 import {
   clearSession,
   profileFromSession,
@@ -295,6 +295,12 @@ export function SalonProvider({ children }: { children: ReactNode }) {
   const activeStaff = useMemo(() => staff.filter((s) => s.is_active), [staff]);
   const isAdmin = profile?.role === "admin";
   const isManager = isManagerRole(profile?.role);
+
+  // Hazır listeden çıkarılan işlemleri (Manikür, Pedikür…) bir kez pasife al — RLS gereği yalnızca yönetici cihazı
+  useEffect(() => {
+    if (status !== "ready" || !isManager || services.length === 0) return;
+    void retireDefaultServices(services).catch(() => {});
+  }, [status, isManager, services]);
 
   const value = useMemo<SalonContextValue>(
     () => ({
