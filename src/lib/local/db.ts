@@ -36,10 +36,15 @@ export type OutboxOp = {
   /** insert: tüm alanlar; update: yalnızca değişen alanlar; delete: boş */
   payload: Record<string, unknown>;
   /**
-   * İyimser eşzamanlılık: düzenleme başlarken bilinen sunucu `updated_at` değeri (yalnızca randevular).
+   * İyimser eşzamanlılık: düzenleme başlarken bilinen sunucu `updated_at` değeri (randevu, müşteri, işlem, personel).
    * Sunucudaki satır bundan farklıysa başka bir cihaz daha yeni bir sürüm yazmıştır → çakışma.
    */
   base_updated_at: string | null;
+  /**
+   * İşlemi kuyruğa ekleyen hesap. Sunucuda imza (created_by) gönderen oturumdan yazılır; başka hesabın işlemi
+   * açık onay olmadan GÖNDERİLMEZ (sync-engine: foreignPending). Eski kayıtlarda yok → oturumdaki hesap sayılır.
+   */
+  user_id?: string | null;
   /** Kullanıcı "Yine de kaydet" dedi → eşitlemede saat çakışması uyarısı üretme */
   allow_overlap: boolean;
   /** Şu an sunucuya gönderiliyor (birleştirme bu işleme dokunmaz) */
@@ -184,6 +189,19 @@ export async function getMeta<T>(key: string): Promise<T | undefined> {
 
 export function setMeta(key: string, value: unknown) {
   return withTx(["meta"], "readwrite", (tx) => req(tx.objectStore("meta").put({ key, value })));
+}
+
+/** Gönderilmemiş işlem ve çözülmemiş uyarı sayısı (motor çalışmıyorken de; ör. giriş ekranı) */
+export async function localQueueStats(): Promise<{ pending: number; conflicts: number }> {
+  if (!isIndexedDbAvailable()) return { pending: 0, conflicts: 0 };
+  try {
+    const [pending, conflicts] = await withTx(["outbox_queue", "conflicts"], "readonly", (tx) =>
+      Promise.all([req(tx.objectStore("outbox_queue").count()), req(tx.objectStore("conflicts").count())]),
+    );
+    return { pending, conflicts };
+  } catch {
+    return { pending: 0, conflicts: 0 };
+  }
 }
 
 /** Bir satırı belirli bir işlem içinde okur */

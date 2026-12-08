@@ -108,16 +108,24 @@ Fazlar halinde ilerle. Her faz sonunda `npm run build` hatasız geçmeli, kısa 
   - Yazma: yalnızca `mutations.ts` (`saveAppointment`, `saveCustomer`, `deleteX`…): satır + outbox işlemi TEK IDB
     işleminde; yeni kayıtlar `newId()` (crypto.randomUUID) ile kalıcı UUID alır. `outbox.ts` kuyruğu birleştirir
     (insert+update → insert, insert+delete → hiç, update+update → ilk `base_updated_at` korunur).
-  - `sync-engine.ts`: FIFO gönderim + exponential backoff; randevu update/delete `updated_at = base` koşuluyla gider
-    (değişmişse `stale` çakışma). Ret / çakışma kuyruğu kilitlemez → `conflicts` deposu, Eşitleme çekmecesinde
+  - `sync-engine.ts`: FIFO gönderim + exponential backoff; appointments / customers / services / staff
+    (`VERSIONED_TABLES`) update/delete `updated_at = base` koşuluyla gider (değişmişse `stale` çakışma). updated_at'i
+    sunucu tetikleyicisi yazar (`supabase/updated-at.sql`); istemci asla değiştirmez. Server Action'ın döndürdüğü satır
+    `putServerRows` ile yazılır (bekleyen yerel düzenleme korunur, sürümü yeni satıra taşınır). Ret / çakışma kuyruğu kilitlemez → `conflicts` deposu, Eşitleme çekmecesinde
     çözülür (`SyncSheet`). Pull: tam çekim, bekleyen kayıtların yerel sürümü korunur. Realtime olayları IDB'ye yazılır.
   - RLS'in "0 satır" sessiz reddi motorda yakalanır (yeniden okunup `rejected`/`deleted`/`stale` olarak listelenir).
   - Yalnızca Server Action'lar (hesap aç, şifre, pasif/aktif, başkasının görünen adı) çevrimiçi gerekir: `runOnline()`.
   - Oturum: `session.ts` yerel görüntü (user_id, salon_id, role, display_name, email) — çevrimdışı açılış ve rol
     kontrolü bundan; Auth'a ulaşılamaması `/login`'e ATMAZ (proxy de çerez varsa geçirir). Yalnızca "Çıkış yap" siler
     (`deleteLocalDatabase`). Süresi dolan oturum: üst barda "Giriş yap" → `/login?reauth=1`, yerel veri korunur.
+  - **Hesap değişimi:** her outbox işlemi ekleyen hesabı (`user_id`) taşır. Başka hesabın işlemi açık onay olmadan
+    GÖNDERİLMEZ (`foreignPending` → Eşitleme: "bu hesabın imzasıyla gönder" / "sil"). Giriş ekranı, önceki hesabın
+    bekleyen işi varken farklı hesapla girişi durdurur (önceki hesapla eşitle / yedek indir / onaylı sil).
   - Durum: `useSyncState()`; üst barda `SyncStatusBar` (PageHeader + takvim başlığı). JSON yedek: `LocalBackupCard`
-    (Yönetim + Hesabım), `backup.ts` — içe aktarma birleştirir, bekleyen işlemleri bu cihazın kuyruğuna ekler.
+    (Yönetim + Hesabım), `backup.ts` (v2: `exported_at`, `salon_id`, `exported_by`, `counts`). Geri yükleme:
+    `inspectBackup` doğrular (bozuk / kesik / sayısı tutmayan dosya → net hata, hiçbir şey yazılmaz) → önizleme + onay →
+    tek IDB işleminde birleştirir (önce/sonra sayıları). Son yedek zamanı `backup-reminder.ts` (localStorage);
+    `BACKUP_REMINDER_DAYS` (5) geçince Yönetim/Hesabım/Eşitleme ekranında hatırlatma.
 - **Service Worker:** `src/app/sw.js/route.ts` + `src/lib/pwa/sw-source.ts` (sürüm = `APP_BUILD`, `next.config.ts`
   üretir; sayfada `<meta name="app-build">`). Tüm rotalar + JS/CSS/font/ikon önbellekte; sayfalar önce önbellekten.
   Yeni deploy → yeni SW → eski önbellek silinir; `ServiceWorkerRegister` arka planda sessizce yeniler. Yeni rota

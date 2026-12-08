@@ -56,6 +56,11 @@ export type SyncState = {
   lastError: string | null;
   nextRetryAt: number | null;
   access: SyncAccess;
+  /**
+   * Kuyrukta BAŞKA bir hesabın gönderilmemiş işlemi var (ör. aynı cihazda hesap değişti): gönderim durur,
+   * kullanıcı Eşitleme ekranında "bu hesapla gönder" ya da "sil" seçer. İmzalar karışmasın.
+   */
+  foreignPending: number;
   /** Sunucudan gelen en güncel kendi profilimiz (rol / ad değişikliklerini oturum görüntüsüne yansıtmak için) */
   me: Profile | null;
 };
@@ -69,6 +74,8 @@ const FOCUS_PULL_MIN_MS = 60_000;
 const BACKOFF_BASE_MS = 2_000;
 const BACKOFF_MAX_MS = 5 * 60_000;
 const LIVE_TABLES = ["appointments", "customers", "staff", "services"] as const;
+/** updated_at ile eski-veri (stale) kontrolü yapılan tablolar (profiles: yalnızca kendi görünen adı) */
+const VERSIONED_TABLES: readonly DataTable[] = ["appointments", "customers", "services", "staff"];
 
 const SERVER_STATE: SyncState = {
   running: false,
@@ -81,6 +88,7 @@ const SERVER_STATE: SyncState = {
   lastError: null,
   nextRetryAt: null,
   access: "unknown",
+  foreignPending: 0,
   me: null,
 };
 
@@ -170,10 +178,13 @@ function assertOk(res: { error: PgError | null; status: number }) {
 
 async function refreshCounts() {
   try {
-    const [pending, conflicts] = await withTx(["outbox_queue", "conflicts"], "readonly", (tx) =>
-      Promise.all([req(tx.objectStore("outbox_queue").count()), req(tx.objectStore("conflicts").count())]),
+    const [ops, conflicts] = await withTx(["outbox_queue", "conflicts"], "readonly", (tx) =>
+      Promise.all([
+        req(tx.objectStore("outbox_queue").getAll() as IDBRequest<OutboxOp[]>),
+        req(tx.objectStore("conflicts").count()),
+      ]),
     );
-    setState({ pending, conflicts });
+    setState({ pending: ops.length, conflicts, foreignPending: ops.filter(isForeign).length });
   } catch {
     // veritabanı kapanıyor (çıkış)
   }
@@ -370,7 +381,9 @@ async function sendOpOnce(op: OutboxOp): Promise<SendResult | { type: "missing-c
     return { type: "ok", row: res.data as Record<string, unknown>, overlaps };
   }
 
-  const guarded = t === "appointments" && op.base_updated_at !== null;
+  // Sürüm kontrolü (optimistic concurrency): updated_at = bildiğimiz son sürüm. Base null ise (yeni kayıt ya da
+  // sunucuda henüz updated_at kolonu yok → supabase/updated-at.sql) son yazan kazanır.
+  const guarded = VERSIONED_TABLES.includes(t) && op.base_updated_at !== null;
 
   if (op.kind === "update") {
     let q = db.from(t).update(op.payload).eq("id", op.row_id);
@@ -512,12 +525,48 @@ function scheduleRetry() {
   setState({ nextRetryAt: Date.now() + delay });
 }
 
+const isForeign = (op: OutboxOp) => Boolean(cfg && op.user_id && op.user_id !== cfg.userId);
+
+/** Başka hesabın bekleyen işlemlerini açık onayla bu hesaba devret (bu oturumun imzasıyla gönderilir) */
+export async function adoptForeignOps() {
+  if (!cfg) return;
+  const userId = cfg.userId;
+  await withTx(["outbox_queue"], "readwrite", async (tx) => {
+    const queue = tx.objectStore("outbox_queue");
+    for (const op of (await req(queue.getAll())) as OutboxOp[]) {
+      if (op.user_id && op.user_id !== userId) await req(queue.put({ ...op, user_id: userId }));
+    }
+  });
+  emitChange(["outbox_queue"]);
+  requestSync();
+}
+
+/** Başka hesabın bekleyen işlemlerini sil; ilgili kayıtlar sunucudaki sürüme döner (sonraki pull) */
+export async function discardForeignOps() {
+  if (!cfg) return;
+  const userId = cfg.userId;
+  await withTx(["outbox_queue"], "readwrite", async (tx) => {
+    const queue = tx.objectStore("outbox_queue");
+    for (const op of (await req(queue.getAll())) as OutboxOp[]) {
+      if (op.user_id && op.user_id !== userId) await req(queue.delete(op.seq!));
+    }
+  });
+  emitChange(["outbox_queue"]);
+  await pull();
+  await flush();
+}
+
 async function runQueue() {
   await clearStaleInflight();
   for (;;) {
     if (!cfg || state.access === "auth-expired" || state.access === "inactive") return;
     const head = await headOp();
     if (!head) break;
+    if (isForeign(head)) {
+      // Başka hesabın işlemi: bu oturumun imzasıyla gönderme — kullanıcı onayı bekle (FIFO korunur)
+      void refreshCounts();
+      return;
+    }
     setState({ syncing: true });
     await setInflight(head, true);
     let result: SendResult;

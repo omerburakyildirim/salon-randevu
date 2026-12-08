@@ -27,16 +27,17 @@ const isIOS = () =>
  * Dosyayı indirir. iOS'ta (özellikle ana ekrana eklenmiş PWA'da) indirme bağlantısı güvenilir
  * çalışmadığından paylaşım sayfası açılır → "Dosyalar'a Kaydet".
  */
-export async function downloadFile(filename: string, content: string, type = "text/csv;charset=utf-8") {
+/** @returns false: kullanıcı paylaşım sayfasını kapattı (dosya kaydedilmedi) */
+export async function downloadFile(filename: string, content: string, type = "text/csv;charset=utf-8"): Promise<boolean> {
   const blob = new Blob([content], { type });
   if (isIOS()) {
     const file = new File([blob], filename, { type });
     if (navigator.canShare?.({ files: [file] })) {
       try {
         await navigator.share({ files: [file], title: filename });
-        return;
+        return true;
       } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (err instanceof DOMException && err.name === "AbortError") return false;
       }
     }
   }
@@ -48,4 +49,5 @@ export async function downloadFile(filename: string, content: string, type = "te
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return true;
 }

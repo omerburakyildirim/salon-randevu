@@ -12,6 +12,8 @@ import { useLocalQuery } from "@/hooks/use-local-query";
 import { getAll, type ConflictRecord, type OutboxOp, type StoreName } from "@/lib/local/db";
 import { toLite } from "@/lib/local/queries";
 import {
+  adoptForeignOps,
+  discardForeignOps,
   listConflicts,
   listPending,
   resolveConflict,
@@ -20,7 +22,9 @@ import {
   type ConflictAction,
 } from "@/lib/local/sync-engine";
 import { cn } from "@/lib/utils";
+import { useBackupReminder } from "@/lib/local/backup-reminder";
 import { CONFLICT_TITLE, describeOp, describeRow, TABLE_LABEL } from "./describe";
+import { BackupReminderNote } from "./backup-reminder-note";
 
 const TABLES: readonly StoreName[] = ["outbox_queue", "conflicts", "customers", "appointments"];
 const MAX_PENDING_SHOWN = 30;
@@ -48,6 +52,21 @@ export function SyncSheet({ open, onOpenChange }: { open: boolean; onOpenChange:
   const s = useSyncState();
   const { data } = useLocalQuery(TABLES, open ? "details" : null, loadDetails);
   const [busy, setBusy] = useState(false);
+  const reminder = useBackupReminder();
+  const [foreignBusy, setForeignBusy] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  async function handleForeign(action: "adopt" | "discard") {
+    setForeignBusy(true);
+    try {
+      if (action === "adopt") await adoptForeignOps();
+      else await discardForeignOps();
+      toast.success(action === "adopt" ? "Bekleyen işlemler bu hesapla gönderilecek" : "Bekleyen işlemler silindi");
+    } finally {
+      setForeignBusy(false);
+      setConfirmDiscard(false);
+    }
+  }
 
   async function runSync() {
     setBusy(true);
@@ -60,7 +79,9 @@ export function SyncSheet({ open, onOpenChange }: { open: boolean; onOpenChange:
 
   const statusLine = !s.online
     ? "Çevrimdışı — kayıtlar bu cihazda güvende, internet gelince gönderilecek."
-    : s.access === "auth-expired"
+    : s.foreignPending > 0
+      ? "Başka hesabın bekleyen işlemleri var; onayınız olmadan gönderilmez."
+      : s.access === "auth-expired"
       ? "Oturumun yenilenmesi gerekiyor; eşitleme durdu (veriler bu cihazda duruyor)."
       : s.syncing || s.pulling
         ? "Eşitleniyor…"
@@ -105,6 +126,41 @@ export function SyncSheet({ open, onOpenChange }: { open: boolean; onOpenChange:
             }
           />
         </dl>
+
+        {s.foreignPending > 0 && (
+          <section className="space-y-3 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm">
+            <p className="flex gap-2 font-semibold text-amber-200">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+              Bu cihazda başka bir hesabın {s.foreignPending} gönderilmemiş işlemi var
+            </p>
+            <p className="text-muted-foreground">
+              Bu işlemler o hesapla girildi. Gönderirseniz kayıtların imzası SİZİN hesabınız olur. Mümkünse o hesapla
+              giriş yapıp eşitleyin.
+            </p>
+            <div className="flex flex-col gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={foreignBusy}
+                onClick={() => handleForeign("adopt")}
+                className="h-12 rounded-2xl text-base"
+              >
+                Bu hesabın imzasıyla gönder
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={foreignBusy}
+                onClick={() => (confirmDiscard ? handleForeign("discard") : setConfirmDiscard(true))}
+                className="h-12 rounded-2xl text-base"
+              >
+                {confirmDiscard ? "Emin misiniz? Kalıcı olarak sil" : "Bu işlemleri sil"}
+              </Button>
+            </div>
+          </section>
+        )}
+
+        <BackupReminderNote reminder={reminder} />
 
         {s.lastError && s.pending > 0 && (
           <p className="flex gap-2 rounded-2xl border border-border bg-surface-2 px-4 py-3 text-xs text-muted-foreground">

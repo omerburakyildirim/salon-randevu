@@ -128,7 +128,8 @@ create table if not exists public.staff (
   sort_order  integer not null default 0,
   -- Giriş hesabı (varsa). Hesapsız personel de olabilir (ör. telefonu olmayan çırak).
   profile_id  uuid unique references public.profiles (id) on delete set null,
-  created_at  timestamptz not null default now()
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
 );
 create index if not exists staff_salon_id_idx on public.staff (salon_id);
 alter table public.staff add column if not exists profile_id uuid unique references public.profiles (id) on delete set null;
@@ -143,7 +144,8 @@ create table if not exists public.services (
   -- Randevu formundaki hazır işlem butonlarının sırası; pasif işlem yeni randevuda seçilemez
   sort_order            integer not null default 0,
   is_active             boolean not null default true,
-  created_at            timestamptz not null default now()
+  created_at            timestamptz not null default now(),
+  updated_at            timestamptz not null default now()
 );
 create index if not exists services_salon_id_idx on public.services (salon_id);
 alter table public.services add column if not exists sort_order integer not null default 0;
@@ -159,7 +161,8 @@ create table if not exists public.customers (
   full_name   text not null check (char_length(trim(full_name)) > 0),
   phone       text,
   notes       text,
-  created_at  timestamptz not null default now()
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
 );
 create index if not exists customers_salon_id_idx on public.customers (salon_id);
 create index if not exists customers_name_trgm_idx  on public.customers using gin (full_name gin_trgm_ops);
@@ -223,6 +226,26 @@ $$;
 drop trigger if exists appointments_set_updated_at on public.appointments;
 create trigger appointments_set_updated_at
   before update on public.appointments
+  for each row execute function public.set_updated_at();
+
+-- customers / services / staff: istemci eşitlemesi updated_at ile eski-veri (stale) kontrolü yapar
+alter table public.customers add column if not exists updated_at timestamptz not null default now();
+alter table public.services  add column if not exists updated_at timestamptz not null default now();
+alter table public.staff     add column if not exists updated_at timestamptz not null default now();
+
+drop trigger if exists customers_set_updated_at on public.customers;
+create trigger customers_set_updated_at
+  before update on public.customers
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists services_set_updated_at on public.services;
+create trigger services_set_updated_at
+  before update on public.services
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists staff_set_updated_at on public.staff;
+create trigger staff_set_updated_at
+  before update on public.staff
   for each row execute function public.set_updated_at();
 
 -- Bir randevunun müşteri/personeli başka salona ait olamaz (çapraz kiracı sızıntısını önler)

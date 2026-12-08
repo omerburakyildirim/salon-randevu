@@ -4,7 +4,7 @@ import type { Appointment, Customer, Profile, Service, Staff } from "@/lib/datab
 import { defaultServiceId, missingDefaultServices, RETIRED_DEFAULT_SERVICES } from "@/lib/services";
 import { emitChange } from "./bus";
 import { getMeta, newId, req, setMeta, txGet, withTx, type DataTable, type OutboxOp, type RowOf, type StoreName } from "./db";
-import { EDITABLE, enqueue, pickFields } from "./outbox";
+import { EDITABLE, enqueue, opsForRow, pickFields } from "./outbox";
 import { readSession } from "./session";
 import { requestSync } from "./sync-engine";
 
@@ -236,11 +236,32 @@ export async function saveOwnDisplayName(profile: Profile, displayName: string) 
  * Sunucunun zaten onayladığı satırları (Server Action sonuçları) yerel veritabanına yazar;
  * kuyruğa bir şey eklemez.
  */
+/**
+ * Server Action sonucu dönen güncel satırı yerele yazar. Kayıtta gönderilmemiş yerel düzenleme varsa yerel
+ * düzenlenebilir alanlar korunur ve bekleyen işlemlerin sürümü (base_updated_at) bu satıra taşınır — yoksa
+ * kendi yaptığımız sunucu işlemi yüzünden yerel düzenleme yanlışlıkla "eski veri" çakışması sayılırdı.
+ */
 export async function putServerRows<T extends DataTable>(table: T, rows: RowOf<T>[]) {
-  await withTx([table], "readwrite", async (tx) => {
-    for (const r of rows) await req(tx.objectStore(table).put(r));
+  await withTx([table, "outbox_queue"], "readwrite", async (tx) => {
+    const store = tx.objectStore(table);
+    const queue = tx.objectStore("outbox_queue");
+    for (const r of rows) {
+      const row = r as Record<string, unknown>;
+      const pending = await opsForRow(tx, table, row.id as string);
+      if (!pending.length) {
+        await req(store.put(row));
+        continue;
+      }
+      const local = (await txGet<Record<string, unknown>>(tx, table, row.id as string)) ?? {};
+      await req(store.put({ ...row, ...pick(local, EDITABLE[table]) }));
+      for (const op of pending) {
+        if (op.kind !== "insert" && !op.inflight) {
+          await req(queue.put({ ...op, base_updated_at: (row.updated_at as string | undefined) ?? null }));
+        }
+      }
+    }
   });
-  emitChange([table]);
+  emitChange([table, "outbox_queue"]);
 }
 
 /** Sunucu tarafında güncellenen tek bir alanı yerelde yansıtır (kuyruğa eklemeden) */

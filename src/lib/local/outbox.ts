@@ -1,6 +1,7 @@
 "use client";
 
 import { req, type DataTable, type OutboxKind, type OutboxOp } from "./db";
+import { readSession } from "./session";
 
 /** İstemcinin sunucuya yazabildiği kolonlar (geri kalanı sunucu varsayılanı / tetikleyici) */
 export const EDITABLE: Record<DataTable, readonly string[]> = {
@@ -68,6 +69,7 @@ export async function enqueue(tx: IDBTransaction, input: EnqueueInput): Promise<
     payload: input.payload,
     base_updated_at: input.base_updated_at,
     allow_overlap: input.allow_overlap ?? false,
+    user_id: readSession()?.user_id ?? null,
     inflight: false,
     attempts: 0,
     last_error: null,

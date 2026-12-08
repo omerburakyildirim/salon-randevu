@@ -35,6 +35,11 @@ export function SyncStatusBar({ className }: { className?: string }) {
     Icon = KeyRound;
     label = `Oturum yenilenmeli · ${s.pending} işlem bekliyor`;
     action = { label: "Giriş yap", run: () => router.push("/login?reauth=1") };
+  } else if (s.foreignPending > 0) {
+    tone = "warn";
+    Icon = AlertTriangle;
+    label = `Başka hesabın ${s.foreignPending} işlemi onay bekliyor`;
+    action = { label: "İncele", run: openSheet };
   } else if (!s.online) {
     tone = "warn";
     Icon = WifiOff;

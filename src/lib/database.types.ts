@@ -36,6 +36,8 @@ export type Staff = {
   /** Bağlı giriş hesabı (profiles.id); hesapsız personelde null */
   profile_id: string | null;
   created_at: string;
+  /** Sunucu tetikleyicisi yazar; eşitlemede eski-veri kontrolü (supabase/updated-at.sql öncesi kayıtlarda yok) */
+  updated_at?: string;
 };
 
 export type Service = {
@@ -49,6 +51,8 @@ export type Service = {
   /** Pasif işlem yeni randevuda seçilemez; eski kayıtlar etkilenmez */
   is_active: boolean;
   created_at: string;
+  /** Sunucu tetikleyicisi yazar; eşitlemede eski-veri kontrolü (supabase/updated-at.sql öncesi kayıtlarda yok) */
+  updated_at?: string;
 };
 
 export type Customer = {
@@ -58,6 +62,8 @@ export type Customer = {
   phone: string | null;
   notes: string | null;
   created_at: string;
+  /** Sunucu tetikleyicisi yazar; eşitlemede eski-veri kontrolü (supabase/updated-at.sql öncesi kayıtlarda yok) */
+  updated_at?: string;
 };
 
 export type Appointment = {
