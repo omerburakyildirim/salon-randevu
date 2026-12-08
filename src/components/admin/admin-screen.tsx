@@ -4,12 +4,10 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   ChevronRight,
-  Clock,
   KeyRound,
   Loader2,
   Lock,
   Plus,
-  Scissors,
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -20,7 +18,6 @@ import { useSalon } from "@/components/app/salon-provider";
 import { EmptyState } from "@/components/common/empty-state";
 import { PageHeader } from "@/components/common/page-header";
 import type { ProfileRole, Service, Staff } from "@/lib/database.types";
-import { formatDuration, formatMoney } from "@/lib/format";
 import { withAlpha } from "@/lib/colors";
 import { canManageRole, ROLE_LABEL } from "@/lib/roles";
 import { cn } from "@/lib/utils";
@@ -28,6 +25,7 @@ import { ArchiveCard } from "./archive-card";
 import { BackupCard } from "./backup-card";
 import { LocalBackupCard } from "@/components/sync/local-backup-card";
 import { ServiceSheet } from "./service-sheet";
+import { ServiceList } from "./service-list";
 import { StaffSheet } from "./staff-sheet";
 
 type SheetState<T> = { open: boolean; item: T | null; key: number };
@@ -132,34 +130,7 @@ export function AdminScreen() {
               onAdd={() => openService(null)}
               addLabel="İşlem ekle"
             >
-              {services.length === 0 ? (
-                <EmptyState
-                  icon={Scissors}
-                  title="Henüz işlem yok"
-                  description="Saç kesimi, boya, fön… Süre ve fiyatları randevuda otomatik dolsun."
-                />
-              ) : (
-                <List>
-                  {services.map((s) => (
-                    <Row key={s.id} onClick={() => openService(s)}>
-                      <span className="grid size-10 shrink-0 place-items-center rounded-full bg-surface-2 text-gold">
-                        <Scissors className="size-5" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-base font-medium">
-                          {s.name}
-                        </span>
-                        <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                          <Clock className="size-3.5" />
-                          {formatDuration(s.default_duration_min)}
-                          <span aria-hidden>·</span>
-                          {formatMoney(Number(s.default_price))}
-                        </span>
-                      </span>
-                    </Row>
-                  ))}
-                </List>
-              )}
+              <ServiceList services={services} onOpen={openService} />
             </Section>
 
             <ArchiveCard />
@@ -222,40 +193,6 @@ function Section({
       </div>
       {children}
     </section>
-  );
-}
-
-function List({ children }: { children: ReactNode }) {
-  return (
-    <ul className="divide-y divide-border overflow-hidden rounded-3xl border border-border bg-card">
-      {children}
-    </ul>
-  );
-}
-
-function Row({
-  children,
-  onClick,
-  dimmed,
-}: {
-  children: ReactNode;
-  onClick: () => void;
-  dimmed?: boolean;
-}) {
-  return (
-    <li>
-      <button
-        type="button"
-        onClick={onClick}
-        className={cn(
-          "flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left transition-colors active:bg-muted",
-          dimmed && "opacity-55",
-        )}
-      >
-        {children}
-        <ChevronRight className="size-5 shrink-0 text-muted-foreground" />
-      </button>
-    </li>
   );
 }
 

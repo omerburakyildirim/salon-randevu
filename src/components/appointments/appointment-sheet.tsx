@@ -19,8 +19,10 @@ import { formatTr } from "@/lib/dates";
 import { formatDuration, parseMoney } from "@/lib/format";
 import { minToDbTime, minToHHMM, timeToMin } from "@/lib/time";
 import { withAlpha } from "@/lib/colors";
+import { formatServiceNames, joinServiceNames, SERVICE_SEPARATOR, serviceKey, splitServiceNames } from "@/lib/services";
 import { cn } from "@/lib/utils";
 import { CustomerFields } from "./customer-fields";
+import { ServicePicker } from "./service-picker";
 import { TimePicker } from "./time-picker";
 
 const DEFAULT_DURATION = 30;
@@ -35,7 +37,7 @@ type Conflict = Appointment & { customerName: string | null };
 
 /**
  * Hızlı randevu ekle/düzenle. Odak: NE ZAMAN → KİM (ad + telefon) → HANGİ İŞLEM.
- * Zorunlu: tarih, başlangıç saati, müşteri adı. Personel isteğe bağlı.
+ * Zorunlu: tarih, başlangıç saati, müşteri adı, en az bir işlem (çoklu seçim). Personel isteğe bağlı.
  * Personel seçiliyse çakışma kontrolü yapılır; "Yine de kaydet" ile geçilebilir.
  */
 export function AppointmentSheet({
@@ -63,7 +65,7 @@ export function AppointmentSheet({
   onDeleted?: (id: string) => void;
   onShowDate: (date: string) => void;
 }) {
-  const { staff, activeStaff, services } = useSalon();
+  const { staff, activeStaff, services, isManager } = useSalon();
   const isEdit = appointment !== null;
 
   const [date, setDate] = useState(appointment?.appointment_date ?? defaultDate);
@@ -79,7 +81,14 @@ export function AppointmentSheet({
   const [customer, setCustomer] = useState<CustomerLite | null>(initialCustomer);
   const [name, setName] = useState(initialCustomer?.full_name ?? "");
   const [phone, setPhone] = useState(initialCustomer?.phone ?? "");
-  const [serviceName, setServiceName] = useState(appointment?.service_name ?? "");
+  // Seçili işlemler (dokunma sırasıyla); kayıtlı adlar hazır işlemlerle eşleşirse onların yazımı kullanılır
+  const [initialServices] = useState(() =>
+    splitServiceNames(appointment?.service_name).map(
+      (n) => services.find((s) => serviceKey(s.name) === serviceKey(n))?.name ?? n,
+    ),
+  );
+  const [selectedServices, setSelectedServices] = useState<string[]>(initialServices);
+  const [servicesInvalid, setServicesInvalid] = useState(false);
   const [staffId, setStaffId] = useState<string | null>(
     appointment ? appointment.staff_id : defaultStaffId,
   );
@@ -97,20 +106,20 @@ export function AppointmentSheet({
 
   // Seçilebilir personel: aktifler + (düzenlemede) randevunun mevcut personeli pasif olsa bile
   const staffOptions = staff.filter((s) => s.is_active || s.id === appointment?.staff_id);
-  const matchedService = services.find((s) => s.name === serviceName);
-  const customService = serviceName !== "" && !matchedService;
-  const [otherOpen, setOtherOpen] = useState(customService);
-
-  function pickService(id: string) {
-    const s = services.find((x) => x.id === id);
-    if (!s) return;
-    if (matchedService?.id === s.id) {
-      setServiceName("");
-      return;
-    }
-    setServiceName(s.name);
-    setDurationMin(s.default_duration_min);
-    setOtherOpen(false);
+  // Aç / kapat; süre seçili hazır işlemlerin varsayılan sürelerinin toplamı olur (elle sonra değiştirilebilir)
+  function toggleService(name: string) {
+    const key = serviceKey(name);
+    const next = selectedServices.some((n) => serviceKey(n) === key)
+      ? selectedServices.filter((n) => serviceKey(n) !== key)
+      : [...selectedServices, name];
+    setSelectedServices(next);
+    setServicesInvalid(false);
+    setConflicts(null);
+    const total = next.reduce(
+      (sum, n) => sum + (services.find((s) => serviceKey(s.name) === serviceKey(n))?.default_duration_min ?? 0),
+      0,
+    );
+    if (total > 0) setDurationMin(total);
   }
 
   // Formdaki bir değer değişince bekleyen çakışma uyarısını kapat
@@ -127,6 +136,12 @@ export function AppointmentSheet({
     }
     if (!trimmedName) {
       toast.error("Müşteri adını yazın");
+      return;
+    }
+    const serviceName = joinServiceNames(selectedServices);
+    if (!serviceName) {
+      setServicesInvalid(true);
+      toast.error("En az bir işlem seçin");
       return;
     }
     const endMin = startMin + durationMin;
@@ -181,7 +196,7 @@ export function AppointmentSheet({
       const payload = {
         customer_id: cust.id,
         staff_id: staffId,
-        service_name: serviceName.trim() || null,
+        service_name: serviceName,
         appointment_date: date,
         start_time: start,
         end_time: end,
@@ -245,7 +260,7 @@ export function AppointmentSheet({
               <li key={c.id} className="truncate tabular-nums">
                 {minToHHMM(timeToMin(c.start_time))}–{minToHHMM(timeToMin(c.end_time))} ·{" "}
                 {c.customerName ?? "Randevu"}
-                {c.service_name ? ` (${c.service_name})` : ""}
+                {c.service_name ? ` (${formatServiceNames(c.service_name)})` : ""}
               </li>
             ))}
           </ul>
@@ -365,51 +380,23 @@ export function AppointmentSheet({
 
         {/* HANGİ İŞLEM */}
         <section className="space-y-3">
-          <SectionTitle>Hangi işlem?</SectionTitle>
-          <div className="grid grid-cols-2 gap-2">
-            {services.map((s) => {
-              const active = matchedService?.id === s.id;
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => pickService(s.id)}
-                  className={cn(
-                    "min-h-14 rounded-2xl border px-3 py-2 text-left transition-colors",
-                    active ? "border-gold bg-gold-soft" : "border-transparent bg-surface-2 active:bg-muted",
-                  )}
-                >
-                  <span className={cn("block truncate text-base font-medium", active && "text-gold")}>{s.name}</span>
-                  <span className="block text-xs text-muted-foreground">{formatDuration(s.default_duration_min)}</span>
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              aria-pressed={otherOpen}
-              onClick={() => {
-                setOtherOpen((v) => !v);
-                if (matchedService) setServiceName("");
-              }}
-              className={cn(
-                "min-h-14 rounded-2xl border border-dashed px-3 py-2 text-left text-base transition-colors",
-                otherOpen ? "border-gold text-gold" : "border-border text-muted-foreground active:bg-muted",
-              )}
-            >
-              {services.length ? "Diğer…" : "İşlem yaz…"}
-            </button>
-          </div>
-          {otherOpen && (
-            <Input
-              aria-label="İşlem adı"
-              placeholder="Örn. Gelin başı"
-              value={matchedService ? "" : serviceName}
-              onChange={(e) => setServiceName(e.target.value)}
-              autoComplete="off"
-              enterKeyHint="done"
-              className="h-14 rounded-2xl bg-surface-2 px-4 text-base dark:bg-surface-2"
-            />
+          <SectionTitle hint={servicesInvalid ? "En az bir işlem seçin" : "Birden fazla seçilebilir"}>
+            Hangi işlemler?
+          </SectionTitle>
+          <ServicePicker
+            services={services}
+            selected={selectedServices}
+            extraNames={initialServices}
+            onToggle={toggleService}
+            canSeed={isManager}
+            invalid={servicesInvalid}
+          />
+          {selectedServices.length > 0 && (
+            <p className="text-sm text-muted-foreground">
+              <span className="text-foreground">{selectedServices.join(SERVICE_SEPARATOR)}</span>
+              <span aria-hidden> · </span>
+              {formatDuration(durationMin)}
+            </p>
           )}
         </section>
 

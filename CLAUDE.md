@@ -39,7 +39,8 @@ Sıradan web sitesi / sıkışık Google Takvim gibi **görünmemeli**; App Stor
 - `salons` (id, name, created_at)
 - `profiles` (id → auth.users, salon_id, full_name, role)
 - `staff` (id, salon_id, name, color_hex, is_active)
-- `services` (id, salon_id, name, default_duration_min, default_price)
+- `services` (id, salon_id, name, default_duration_min, default_price, sort_order, is_active) — randevu formundaki
+  hazır işlem butonları; temel kuaför işlemleri `supabase/seed-services.sql` (istemcide `DEFAULT_SERVICES`).
 - `customers` (id, salon_id, full_name, phone, notes, created_at)
 - `appointments` (id, salon_id, customer_id, staff_id, service_name, appointment_date, start_time, end_time,
   deposit_amount, notes, status [scheduled/completed/cancelled], created_at, updated_at)
@@ -64,8 +65,11 @@ Fazlar halinde ilerle. Her faz sonunda `npm run build` hatasız geçmeli, kısa 
     Listede olmayan müşteri, kayıt sırasında otomatik/tek dokunuşla oluşturulur; ayrı bir "müşteri ekle" adımı yok.
   - **Personel seçimi zorunlu DEĞİL** (`appointments.staff_id` boş olabilir). Personelsiz randevular takvimde
     "Atanmamış" olarak görünür ve "Tümü" filtresinde listelenir. Çakışma kontrolü yalnızca personel seçiliyse yapılır.
-  - Akışı yoracak zorunlu alan ekleme: tarih + başlangıç saati + müşteri adı yeterli; işlem seçilince bitiş saati
-    işlemin varsayılan süresinden otomatik hesaplanır.
+  - Zorunlu: tarih + başlangıç saati + müşteri adı + **en az bir işlem**. İşlemler serbest metin DEĞİL, çoklu seçilen
+    hazır işlem butonlarıdır (`ServicePicker`); süre seçililerin varsayılan sürelerinin toplamıdır.
+  - **Çoklu işlem saklama:** `appointments.service_name` = adlar `" + "` ile birleşik ("Kesim + Keratin Bakım + Fön").
+    Yalnızca `src/lib/services.ts` (`joinServiceNames` / `splitServiceNames` / `formatServiceNames`) kullanın;
+    işlem adı "+" içeremez. Eski tek/serbest metinli kayıtlar düzenlemede "Listede yok" butonu olarak korunur.
 - **Faz 4:** `Ara / Uzak` sekmesi, `Müşteriler` geçmişi, CSV yedek, skeleton / boş durum / toast cilaları.
 
 ## Kod Yapısı & Kurallar

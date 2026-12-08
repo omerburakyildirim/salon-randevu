@@ -4,6 +4,7 @@ import { CheckCircle2, Phone, XCircle } from "lucide-react";
 import type { DayAppointment, Staff } from "@/lib/database.types";
 import { formatDuration } from "@/lib/format";
 import { minToHHMM, timeToMin } from "@/lib/time";
+import { formatServiceNames } from "@/lib/services";
 import { cn } from "@/lib/utils";
 
 export const UNASSIGNED_COLOR = "#6B6A73";
@@ -52,12 +53,12 @@ export function AppointmentCard({
         )}
         <p
           className={cn(
-            "truncate text-sm text-muted-foreground",
+            "line-clamp-2 text-sm break-words text-muted-foreground",
             !showCustomer && "mt-0.5 text-base font-medium text-foreground",
             !showCustomer && cancelled && "line-through",
           )}
         >
-          {a.service_name || "İşlem belirtilmedi"}
+          {formatServiceNames(a.service_name) || "İşlem belirtilmedi"}
           <span aria-hidden className="text-muted-foreground"> · </span>
           <span className={cn(!showCustomer && "text-sm")} style={staff ? { color } : undefined}>
             {staff?.name ?? "Atanmamış"}

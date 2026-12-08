@@ -44,6 +44,10 @@ export type Service = {
   name: string;
   default_duration_min: number;
   default_price: number;
+  /** Hazır işlem butonlarının sırası (küçük önce) */
+  sort_order: number;
+  /** Pasif işlem yeni randevuda seçilemez; eski kayıtlar etkilenmez */
+  is_active: boolean;
   created_at: string;
 };
 

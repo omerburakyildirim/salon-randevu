@@ -140,9 +140,17 @@ create table if not exists public.services (
   name                  text not null check (char_length(trim(name)) > 0),
   default_duration_min  integer not null default 30 check (default_duration_min > 0),
   default_price         numeric(10, 2) not null default 0 check (default_price >= 0),
+  -- Randevu formundaki hazır işlem butonlarının sırası; pasif işlem yeni randevuda seçilemez
+  sort_order            integer not null default 0,
+  is_active             boolean not null default true,
   created_at            timestamptz not null default now()
 );
 create index if not exists services_salon_id_idx on public.services (salon_id);
+alter table public.services add column if not exists sort_order integer not null default 0;
+alter table public.services add column if not exists is_active  boolean not null default true;
+-- Randevuda birden fazla işlem appointments.service_name içinde " + " ile birleştirilir
+-- ("Kesim + Keratin Bakım + Fön"); bu yüzden işlem adı "+" içeremez (istemci de denetler).
+-- Hazır kuaför işlemleri: supabase/seed-services.sql (bir kez).
 
 create table if not exists public.customers (
   id          uuid primary key default gen_random_uuid(),

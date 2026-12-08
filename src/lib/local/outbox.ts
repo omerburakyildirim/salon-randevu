@@ -16,7 +16,7 @@ export const EDITABLE: Record<DataTable, readonly string[]> = {
     "status",
   ],
   customers: ["full_name", "phone", "notes"],
-  services: ["name", "default_duration_min", "default_price"],
+  services: ["name", "default_duration_min", "default_price", "sort_order", "is_active"],
   staff: ["name", "color_hex", "sort_order"],
   profiles: ["display_name"],
 };

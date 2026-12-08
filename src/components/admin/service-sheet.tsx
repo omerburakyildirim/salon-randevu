@@ -7,9 +7,12 @@ import { AppSheet } from "@/components/common/app-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { useSalon } from "@/components/app/salon-provider";
 import { deleteService, saveService } from "@/lib/local/mutations";
 import type { Service } from "@/lib/database.types";
 import { formatDuration, parseMoney } from "@/lib/format";
+import { isServiceActive, serviceKey } from "@/lib/services";
 import { cn } from "@/lib/utils";
 
 const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240];
@@ -25,12 +28,14 @@ export function ServiceSheet({
   service: Service | null;
 }) {
   const isEdit = service !== null;
+  const { services } = useSalon();
 
   const [name, setName] = useState(service?.name ?? "");
   const [duration, setDuration] = useState(String(service?.default_duration_min ?? 30));
   const [price, setPrice] = useState(
     service ? String(service.default_price).replace(".", ",") : "",
   );
+  const [active, setActive] = useState(service ? isServiceActive(service) : true);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -43,11 +48,24 @@ export function ServiceSheet({
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) return toast.error("İşlem adı boş olamaz");
+    // Randevuda birden fazla işlem " + " ile birleştirilerek saklanır
+    if (trimmed.includes("+")) return toast.error("İşlem adında \"+\" kullanılamaz", { description: "Örn. \"Kesim ve Fön\" yazın." });
+    if (services.some((x) => x.id !== service?.id && serviceKey(x.name) === serviceKey(trimmed))) {
+      return toast.error("Bu adla bir işlem zaten var");
+    }
     if (!durationValid) return toast.error("Süre 0'dan büyük bir dakika değeri olmalı");
     if (priceNum === null) return toast.error("Fiyat geçersiz");
 
     setSaving(true);
-    const payload = { name: trimmed, default_duration_min: durationNum, default_price: priceNum };
+    // Yeni işlem listenin sonuna eklenir
+    const nextOrder = services.reduce((max, x) => Math.max(max, x.sort_order ?? 0), 0) + 10;
+    const payload = {
+      name: trimmed,
+      default_duration_min: durationNum,
+      default_price: priceNum,
+      is_active: active,
+      ...(isEdit ? {} : { sort_order: nextOrder }),
+    };
     try {
       await saveService(isEdit ? service.id : null, payload);
     } catch (err) {
@@ -84,7 +102,7 @@ export function ServiceSheet({
       open={open}
       onOpenChange={onOpenChange}
       title={isEdit ? "İşlemi düzenle" : "Yeni işlem"}
-      description="Randevu eklerken süre ve fiyat otomatik dolar"
+      description="Randevu formunda hazır işlem butonu olarak görünür; süre otomatik dolar"
       footer={
         <div className="flex gap-3">
           {isEdit && (
@@ -120,7 +138,7 @@ export function ServiceSheet({
             id="service-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Örn. Saç kesimi, Dip boya, Fön"
+            placeholder="Örn. Gelin başı"
             autoComplete="off"
             className="h-12 rounded-2xl bg-surface-2 px-4 text-base dark:bg-surface-2"
           />
@@ -182,6 +200,16 @@ export function ServiceSheet({
             />
           </div>
         </div>
+
+        <label className="flex min-h-14 items-center justify-between gap-3 rounded-2xl bg-surface-2 px-4 py-3">
+          <span className="min-w-0">
+            <span className="block text-base font-medium">Randevu formunda göster</span>
+            <span className="block text-sm text-muted-foreground">
+              Kapalıysa yeni randevuda seçilemez; eski kayıtlar etkilenmez.
+            </span>
+          </span>
+          <Switch checked={active} onCheckedChange={setActive} aria-label="Aktif" />
+        </label>
       </form>
     </AppSheet>
   );

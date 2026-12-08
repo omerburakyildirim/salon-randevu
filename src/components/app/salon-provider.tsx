@@ -14,6 +14,7 @@ import { useRouter } from "next/navigation";
 import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { useLocalQuery } from "@/hooks/use-local-query";
 import type { Profile, ProfileRole, Salon, Service, Staff } from "@/lib/database.types";
+import { compareServices } from "@/lib/services";
 import { deleteLocalDatabase, getAll, getMeta, requestPersistentStorage, setMeta, type StoreName } from "@/lib/local/db";
 import { patchLocalRow, putServerRows } from "@/lib/local/mutations";
 import {
@@ -62,7 +63,7 @@ const SalonContext = createContext<SalonContextValue | null>(null);
 
 const sortStaff = (list: Staff[]) =>
   [...list].sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, "tr"));
-const sortServices = (list: Service[]) => [...list].sort((a, b) => a.name.localeCompare(b.name, "tr"));
+const sortServices = (list: Service[]) => [...list].sort(compareServices);
 
 const CATALOG_TABLES: readonly StoreName[] = ["staff", "services", "profiles", "meta"];
 

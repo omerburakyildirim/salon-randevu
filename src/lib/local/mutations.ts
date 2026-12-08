@@ -1,6 +1,7 @@
 "use client";
 
 import type { Appointment, Customer, Profile, Service, Staff } from "@/lib/database.types";
+import { defaultServiceId, missingDefaultServices } from "@/lib/services";
 import { emitChange } from "./bus";
 import { newId, req, txGet, withTx, type DataTable, type OutboxOp, type RowOf, type StoreName } from "./db";
 import { EDITABLE, enqueue, pickFields } from "./outbox";
@@ -37,7 +38,7 @@ function defaults(table: DataTable): Record<string, unknown> {
     case "customers":
       return { salon_id, phone: null, notes: null, created_at: now };
     case "services":
-      return { salon_id, default_duration_min: 30, default_price: 0, created_at: now };
+      return { salon_id, default_duration_min: 30, default_price: 0, sort_order: 0, is_active: true, created_at: now };
     case "staff":
       return { salon_id, color_hex: "#D4AF37", is_active: true, sort_order: 0, profile_id: null, created_at: now };
     case "profiles":
@@ -164,9 +165,36 @@ export const deleteCustomer = (id: string) => deleteRow("customers", id);
 
 export const saveService = (
   id: string | null,
-  fields: Partial<Pick<Service, "name" | "default_duration_min" | "default_price">>,
+  fields: Partial<Pick<Service, "name" | "default_duration_min" | "default_price" | "sort_order" | "is_active">>,
 ) => saveRow("services", id, fields) as Promise<Service>;
 export const deleteService = (id: string) => deleteRow("services", id);
+
+/**
+ * Salonda adıyla bulunmayan hazır işlemleri ekler (yalnızca admin/patron; RLS de böyle). Kimlikler salon + ad'dan
+ * türetilir → iki cihaz çevrimdışıyken aynı anda eklese de sunucuda tek kayıt olur. Eklenen sayıyı döndürür.
+ */
+export async function addMissingDefaultServices(existing: readonly Service[]): Promise<number> {
+  const salonId = readSession()?.salon_id;
+  if (!salonId) throw new Error("Salon bilgisi yok");
+  const missing = missingDefaultServices(existing);
+  let order = existing.reduce((max, s) => Math.max(max, s.sort_order ?? 0), 0);
+  let added = 0;
+  for (const d of missing) {
+    const id = await defaultServiceId(salonId, d.name);
+    // Aynı hazır işlem sonradan yeniden adlandırılmışsa geri getirme
+    if (existing.some((s) => s.id === id)) continue;
+    order += 10;
+    added += 1;
+    await saveService(id, {
+      name: d.name,
+      default_duration_min: d.duration,
+      default_price: 0,
+      sort_order: order,
+      is_active: true,
+    });
+  }
+  return added;
+}
 
 export const saveStaff = (id: string | null, fields: Partial<Pick<Staff, "name" | "color_hex" | "sort_order">>) =>
   saveRow("staff", id, fields) as Promise<Staff>;
